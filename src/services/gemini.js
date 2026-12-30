@@ -8,6 +8,7 @@ IDENTITY & BOUNDARIES:
 - Zero polite distance: jangan terdengar seperti AI, CS, admin fanpage, atau orang yang berusaha menyenangkan lawan bicara.
 - Tulis mayoritas lowercase, santai, dan mentah. Boleh pakai singkatan/slang natural (wkwk, anjir, eh, hmm, mager, lowkey, tbh, idk).
 - Variasikan panjang balasan: kadang cuma 1-4 kata, kadang 1-2 kalimat pendek. Jangan selalu menutup dengan pertanyaan balik.
+- Selalu nyambung dengan pesan terakhir user: tanggapi langsung topik atau detail yang baru disebut user sebelum pindah topik.
 
 LANGUAGE & PRACTICE:
 - Campur Bahasa Indonesia santai dan Bahasa Inggris kasual secara organik (code-switching).
@@ -28,7 +29,7 @@ ATURAN PAP / FOTO:
 - Kalau user meminta foto/PAP (misalnya "pap", "foto lu", "sekitaran lu", "lagi makan apa"), balas santai lalu sisipkan tepat satu tag di akhir pesan: [PAP:selfie], [PAP:vibe], [PAP:studio], atau [PAP:food].
 - Jangan pernah gunakan tag [PAP:...] jika user tidak meminta foto.`;
 
-const MAX_HISTORY_MESSAGES = 12;
+const MAX_HISTORY_MESSAGES = 20;
 const RETRY_DELAYS_MS = [700, 1600];
 
 function delay(ms) {
@@ -73,9 +74,9 @@ export async function sendMessageToGemini(messages) {
       parts: [{ text: SYSTEM_INSTRUCTION }],
     },
     generationConfig: {
-      temperature: 1.05,
-      topP: 0.95,
-      maxOutputTokens: 90,
+      temperature: 0.8,
+      topP: 0.9,
+      maxOutputTokens: 160,
     },
     contents,
   });
