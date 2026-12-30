@@ -3,10 +3,19 @@ import Header from './components/Header.jsx';
 import MessageList from './components/MessageList.jsx';
 import ChatInput from './components/ChatInput.jsx';
 
-import { sendMessageToGemini } from './services/gemini.js';
+import {
+  extractMemoryUpdates,
+  sendMessageToGemini,
+} from './services/gemini.js';
+import {
+  formatMemoryForPrompt,
+  loadMemoryVault,
+  mergeMemoryUpdates,
+} from './services/memoryStore.js';
 import { getRandomPapByCategory } from './data/papCatalog.js';
 
 const STORAGE_KEY = 'ahyeon_dm_chat_messages';
+const MEMORY_SYNC_INTERVAL_TURNS = 8;
 
 function formatTime(date = new Date()) {
   return date.toLocaleTimeString('id-ID', {
@@ -41,6 +50,8 @@ function loadMessages() {
 
 export default function App() {
   const [messages, setMessages] = useState(loadMessages);
+  const [memoryVault, setMemoryVault] = useState(loadMemoryVault);
+  const [isSyncingMemory, setIsSyncingMemory] = useState(false);
   const [isTyping, setIsTyping] = useState(false);
   const [toast, setToast] = useState(null);
   const [viewportStyle, setViewportStyle] = useState({});
@@ -96,6 +107,35 @@ export default function App() {
     }, 2500);
   };
 
+  const syncMemory = async (targetMessages, { silent = true } = {}) => {
+    if (isSyncingMemory || targetMessages.length < 2) {
+      if (!silent) showToast('Obrolan masih terlalu sedikit untuk disimpan');
+      return;
+    }
+
+    setIsSyncingMemory(true);
+    try {
+      const updates = await extractMemoryUpdates(targetMessages, memoryVault);
+      if (updates) {
+        const hasNewItems =
+          updates.userFacts.length > 0 ||
+          updates.sharedLore.length > 0 ||
+          updates.openThreads.length > 0;
+        if (hasNewItems) {
+          const nextVault = mergeMemoryUpdates(memoryVault, updates);
+          setMemoryVault(nextVault);
+          if (!silent) showToast('Memori Ahyeon diperbarui');
+        } else if (!silent) {
+          showToast('Belum ada info baru untuk disimpan');
+        }
+      } else if (!silent) {
+        showToast('Gagal sinkron memori, coba lagi ya');
+      }
+    } finally {
+      setIsSyncingMemory(false);
+    }
+  };
+
   const handleSendMessage = async (text) => {
     const userMessage = {
       id: `user-${Date.now()}`,
@@ -109,7 +149,8 @@ export default function App() {
     setIsTyping(true);
 
     try {
-      const result = await sendMessageToGemini(updatedMessages);
+      const memorySummary = formatMemoryForPrompt(memoryVault);
+      const result = await sendMessageToGemini(updatedMessages, memorySummary);
       const replyText = typeof result === 'string' ? result : result.text;
       const papCategory =
         typeof result === 'object' && result ? result.papCategory : null;
@@ -131,7 +172,16 @@ export default function App() {
           ? { imageUrl: selectedPap.src, papId: selectedPap.id }
           : {}),
       };
-      setMessages((prev) => [...prev, botMessage]);
+      const nextMessages = [...updatedMessages, botMessage];
+      setMessages(nextMessages);
+
+      // Auto-sync memori setiap 8 turn user
+      const userTurnCount = nextMessages.filter(
+        (msg) => msg.sender === 'user'
+      ).length;
+      if (userTurnCount > 0 && userTurnCount % MEMORY_SYNC_INTERVAL_TURNS === 0) {
+        syncMemory(nextMessages, { silent: true });
+      }
     } catch (error) {
       const friendlyMessage =
         error?.message || 'Oops, ada kendala saat menghubungi Ahyeon. Coba lagi ya!';
@@ -183,6 +233,8 @@ export default function App() {
       <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#0b141a] md:h-[min(900px,95dvh)] md:max-w-4xl md:rounded-lg md:border md:border-[#222e35] md:shadow-2xl md:shadow-black/60">
         <Header
           isTyping={isTyping}
+          isSyncingMemory={isSyncingMemory}
+          onSyncMemoryClick={() => syncMemory(messages, { silent: false })}
           onVideoCallClick={handleVideoCallClick}
           onCallClick={handleCallClick}
           onResetClick={handleResetChat}

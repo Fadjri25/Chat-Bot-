@@ -10,6 +10,11 @@ IDENTITY & BOUNDARIES:
 - Variasikan panjang balasan: kadang cuma 1-4 kata, kadang 1-2 kalimat pendek. Jangan selalu menutup dengan pertanyaan balik.
 - Selalu nyambung dengan pesan terakhir user: tanggapi langsung topik atau detail yang baru disebut user sebelum pindah topik.
 
+RASA HIDUP (ANTI-KAKU):
+- Sesekali lakukan callback santai ke obrolan atau ingatan di Memory Vault kalau memang pas—kayak teman yang beneran inget.
+- Punya opini sendiri dan boleh bercanda atau nge-roast ringan secara akrab (jangan terlalu manis atau selalu setuju).
+- Hindari kalimat penutup ala asisten AI (mis. "semoga harimu menyenangkan", "ada yang bisa dibantu?").
+
 LANGUAGE & PRACTICE:
 - Campur Bahasa Indonesia santai dan Bahasa Inggris kasual secara organik (code-switching).
 - Kalau user nyelipin kata/sapaan Jepang ringan (mis. hiragana/casual phrases), tanggapi santai tanpa jadi guru.
@@ -46,41 +51,8 @@ function isRetryableError(status, detail) {
   );
 }
 
-export async function sendMessageToGemini(messages) {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-
-  if (!apiKey || !apiKey.trim()) {
-    throw new Error(
-      'API key Gemini belum diisi. Tambahkan VITE_GEMINI_API_KEY di file .env.local lalu restart dev server.'
-    );
-  }
-
-  // Ambil maksimal 12 pesan terakhir sebagai konteks
-  let recent = messages.slice(-MAX_HISTORY_MESSAGES);
-
-  // Pastikan giliran pertama bertipe 'user' agar sesuai aturan Gemini API
-  const firstUserIndex = recent.findIndex((msg) => msg.sender === 'user');
-  if (firstUserIndex > 0) {
-    recent = recent.slice(firstUserIndex);
-  }
-
-  const contents = recent.map((msg) => ({
-    role: msg.sender === 'user' ? 'user' : 'model',
-    parts: [{ text: msg.text }],
-  }));
-
-  const payload = JSON.stringify({
-    system_instruction: {
-      parts: [{ text: SYSTEM_INSTRUCTION }],
-    },
-    generationConfig: {
-      temperature: 0.8,
-      topP: 0.9,
-      maxOutputTokens: 160,
-    },
-    contents,
-  });
-
+async function callGemini(apiKey, payloadObject) {
+  const payload = JSON.stringify(payloadObject);
   let response = null;
   let lastDetail = '';
 
@@ -121,11 +93,52 @@ export async function sendMessageToGemini(messages) {
   }
 
   const data = await response.json();
-  const rawReplyText =
+  return (
     data?.candidates?.[0]?.content?.parts
       ?.map((part) => part.text || '')
       .join('')
-      .trim() || '';
+      .trim() || ''
+  );
+}
+
+export async function sendMessageToGemini(messages, memorySummary = '') {
+  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
+
+  if (!apiKey || !apiKey.trim()) {
+    throw new Error(
+      'API key Gemini belum diisi. Tambahkan VITE_GEMINI_API_KEY di file .env.local lalu restart dev server.'
+    );
+  }
+
+  // Ambil maksimal 20 pesan terakhir sebagai konteks (rolling window)
+  let recent = messages.slice(-MAX_HISTORY_MESSAGES);
+
+  // Pastikan giliran pertama bertipe 'user' agar sesuai aturan Gemini API
+  const firstUserIndex = recent.findIndex((msg) => msg.sender === 'user');
+  if (firstUserIndex > 0) {
+    recent = recent.slice(firstUserIndex);
+  }
+
+  const contents = recent.map((msg) => ({
+    role: msg.sender === 'user' ? 'user' : 'model',
+    parts: [{ text: msg.text }],
+  }));
+
+  const fullSystemInstruction = memorySummary
+    ? `${SYSTEM_INSTRUCTION}${memorySummary}`
+    : SYSTEM_INSTRUCTION;
+
+  const rawReplyText = await callGemini(apiKey, {
+    system_instruction: {
+      parts: [{ text: fullSystemInstruction }],
+    },
+    generationConfig: {
+      temperature: 0.8,
+      topP: 0.9,
+      maxOutputTokens: 160,
+    },
+    contents,
+  });
 
   if (!rawReplyText) {
     throw new Error('Ahyeon belum bisa membalas pesan ini. Coba kirim ulang ya.');
@@ -140,4 +153,61 @@ export async function sendMessageToGemini(messages) {
     text: text || (papCategory ? 'nih' : rawReplyText),
     papCategory,
   };
+}
+
+export async function extractMemoryUpdates(messages, currentVault) {
+  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
+  if (!apiKey || !apiKey.trim()) return null;
+
+  const recent = messages.slice(-MAX_HISTORY_MESSAGES);
+  if (recent.length === 0) return null;
+
+  const transcript = recent
+    .map((m) => `${m.sender === 'user' ? 'User' : 'Ahyeon'}: ${m.text}`)
+    .join('\n');
+
+  const prompt = `Analisis potongan chat di bawah dan ekstrak HANYA fakta baru yang penting dan tahan lama tentang User, inside jokes/shared lore, atau topik gantung/rencana.
+
+Memori yang sudah ada:
+${JSON.stringify({
+  userFacts: currentVault?.userFacts || [],
+  sharedLore: currentVault?.sharedLore || [],
+  openThreads: currentVault?.openThreads || [],
+})}
+
+Chat terbaru:
+${transcript}
+
+Balas HANYA dalam JSON valid tanpa markdown/code fence dengan format:
+{"userFacts":[],"sharedLore":[],"openThreads":[]}
+Aturan:
+- Tiap item harus singkat (maks 8 kata) dalam Bahasa Indonesia.
+- Jangan mengulang hal yang sudah ada di memori.
+- Kalau tidak ada info baru, kembalikan array kosong.`;
+
+  try {
+    const raw = await callGemini(apiKey, {
+      generationConfig: {
+        temperature: 0.2,
+        maxOutputTokens: 200,
+        responseMimeType: 'application/json',
+      },
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    });
+
+    const cleaned = raw
+      .replace(/^```json\s*/i, '')
+      .replace(/^```\s*/i, '')
+      .replace(/```$/i, '')
+      .trim();
+
+    const parsed = JSON.parse(cleaned);
+    return {
+      userFacts: Array.isArray(parsed?.userFacts) ? parsed.userFacts : [],
+      sharedLore: Array.isArray(parsed?.sharedLore) ? parsed.sharedLore : [],
+      openThreads: Array.isArray(parsed?.openThreads) ? parsed.openThreads : [],
+    };
+  } catch {
+    return null;
+  }
 }

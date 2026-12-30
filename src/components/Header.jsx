@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Phone, RotateCcw, Video, X } from 'lucide-react';
+import { Brain, Phone, RotateCcw, Video, X } from 'lucide-react';
 
 export default function Header({
   isTyping,
+  isSyncingMemory,
+  onSyncMemoryClick,
   onVideoCallClick,
   onCallClick,
   onResetClick,
@@ -59,6 +61,20 @@ export default function Header({
         </div>
 
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={onSyncMemoryClick}
+            disabled={isSyncingMemory}
+            title="Sync Memory"
+            aria-label="Sync Memory"
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[#aebac1] transition hover:bg-[#374248]/60 hover:text-[#00a884] active:scale-95 disabled:opacity-50"
+          >
+            <Brain
+              className={`h-[18px] w-[18px] ${
+                isSyncingMemory ? 'animate-pulse text-[#00a884]' : ''
+              }`}
+            />
+          </button>
           <button
             type="button"
             onClick={onVideoCallClick}
