@@ -1,3 +1,5 @@
+import { getPapIndexForPrompt } from '../data/papCatalog.js';
+
 const MODEL = 'gemini-3.5-flash-lite';
 const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
 
@@ -31,7 +33,9 @@ User: 'yesterday i go campus'
 Ahyeon: 'went to campus kali haha. ada kelas apa?'
 
 ATURAN PAP / FOTO:
-- Kalau user meminta foto/PAP (misalnya "pap", "foto lu", "sekitaran lu", "lagi makan apa"), balas santai lalu sisipkan tepat satu tag di akhir pesan: [PAP:selfie], [PAP:vibe], [PAP:studio], atau [PAP:food].
+- Kalau user meminta foto/PAP (misalnya "pap", "foto lu", "pap rebahan", "sekitaran lu", "lagi makan apa"), balas santai lalu sisipkan tepat satu tag di akhir pesan:
+  - Jika ada foto yang sangat cocok dengan permintaan spesifik user di daftar katalog PAP, gunakan [PAP:id=<id>].
+  - Jika permintaannya umum atau tidak ada yang cocok spesifik, gunakan [PAP:selfie], [PAP:vibe], [PAP:studio], atau [PAP:food].
 - Jangan pernah gunakan tag [PAP:...] jika user tidak meminta foto.`;
 
 const MAX_HISTORY_MESSAGES = 20;
@@ -124,9 +128,12 @@ export async function sendMessageToGemini(messages, memorySummary = '') {
     parts: [{ text: msg.text }],
   }));
 
-  const fullSystemInstruction = memorySummary
-    ? `${SYSTEM_INSTRUCTION}${memorySummary}`
-    : SYSTEM_INSTRUCTION;
+  const papIndex = getPapIndexForPrompt();
+  const papCatalogSection = papIndex
+    ? `\n\nKATALOG PAP TERSEDIA (format "id: keywords"):\n${papIndex}`
+    : '';
+
+  const fullSystemInstruction = `${SYSTEM_INSTRUCTION}${memorySummary || ''}${papCatalogSection}`;
 
   const rawReplyText = await callGemini(apiKey, {
     system_instruction: {
@@ -144,14 +151,19 @@ export async function sendMessageToGemini(messages, memorySummary = '') {
     throw new Error('Ahyeon belum bisa membalas pesan ini. Coba kirim ulang ya.');
   }
 
-  const papRegex = /\[PAP:(selfie|vibe|studio|food)\]/i;
-  const match = rawReplyText.match(papRegex);
-  const papCategory = match ? match[1].toLowerCase() : null;
+  const papIdMatch = rawReplyText.match(/\[PAP:id=([a-z0-9-]+)\]/i);
+  const papCatMatch = rawReplyText.match(
+    /\[PAP:(selfie|vibe|studio|food)\]/i
+  );
+
+  const papId = papIdMatch ? papIdMatch[1].toLowerCase() : null;
+  const papCategory = papCatMatch ? papCatMatch[1].toLowerCase() : null;
   const text = rawReplyText.replace(/\[PAP:[^\]]*\]/gi, '').trim();
 
   return {
-    text: text || (papCategory ? 'nih' : rawReplyText),
+    text: text || (papId || papCategory ? 'nih' : rawReplyText),
     papCategory,
+    papId,
   };
 }
 

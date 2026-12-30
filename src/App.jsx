@@ -12,7 +12,11 @@ import {
   loadMemoryVault,
   mergeMemoryUpdates,
 } from './services/memoryStore.js';
-import { getRandomPapByCategory } from './data/papCatalog.js';
+import {
+  findBestPapByQuery,
+  getPapById,
+  getRandomPapByCategory,
+} from './data/papCatalog.js';
 
 const STORAGE_KEY = 'ahyeon_dm_chat_messages';
 const MEMORY_SYNC_INTERVAL_TURNS = 8;
@@ -154,13 +158,23 @@ export default function App() {
       const replyText = typeof result === 'string' ? result : result.text;
       const papCategory =
         typeof result === 'object' && result ? result.papCategory : null;
+      const papId =
+        typeof result === 'object' && result ? result.papId : null;
 
       let selectedPap = null;
-      if (papCategory) {
+      if (papId || papCategory) {
         const recentPapIds = updatedMessages
           .filter((msg) => msg.papId)
           .map((msg) => msg.papId);
-        selectedPap = getRandomPapByCategory(papCategory, recentPapIds);
+
+        if (papId) {
+          selectedPap = getPapById(papId);
+        }
+        if (!selectedPap && papCategory) {
+          selectedPap =
+            findBestPapByQuery(text, papCategory, recentPapIds) ||
+            getRandomPapByCategory(papCategory, recentPapIds);
+        }
       }
 
       const botMessage = {
