@@ -151,17 +151,17 @@ export async function sendMessageToGemini(messages, memorySummary = '') {
     throw new Error('Ahyeon belum bisa membalas pesan ini. Coba kirim ulang ya.');
   }
 
-  const papIdMatch = rawReplyText.match(/\[PAP:id=([a-z0-9-]+)\]/i);
-  const papCatMatch = rawReplyText.match(
-    /\[PAP:(selfie|vibe|studio|food)\]/i
-  );
+  const papMatch = rawReplyText.match(/\[PAP:\s*(?:id=)?([a-z0-9-]+)\s*\]/i);
+  const rawPapToken = papMatch ? papMatch[1].toLowerCase() : null;
+  const isCategory =
+    rawPapToken && ['selfie', 'vibe', 'studio', 'food'].includes(rawPapToken);
 
-  const papId = papIdMatch ? papIdMatch[1].toLowerCase() : null;
-  const papCategory = papCatMatch ? papCatMatch[1].toLowerCase() : null;
+  const papCategory = isCategory ? rawPapToken : null;
+  const papId = rawPapToken && !isCategory ? rawPapToken : null;
   const text = rawReplyText.replace(/\[PAP:[^\]]*\]/gi, '').trim();
 
   return {
-    text: text || (papId || papCategory ? 'nih' : rawReplyText),
+    text: text || (papId || papCategory ? 'nih' : ''),
     papCategory,
     papId,
   };
