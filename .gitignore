@@ -1,0 +1,16 @@
+# Dependencies
+node_modules
+
+# Production build
+dist
+dist-ssr
+
+# Local environment variables (JANGAN di-commit!)
+.env
+.env.local
+.env.*.local
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db

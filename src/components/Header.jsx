@@ -1,0 +1,137 @@
+import { useEffect, useState } from 'react';
+import { Phone, RotateCcw, Video, X } from 'lucide-react';
+
+export default function Header({
+  isTyping,
+  onVideoCallClick,
+  onCallClick,
+  onResetClick,
+}) {
+  const [imgError, setImgError] = useState(false);
+  const [isAvatarOpen, setIsAvatarOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isAvatarOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') setIsAvatarOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isAvatarOpen]);
+
+  return (
+    <>
+      <header className="z-10 flex items-center justify-between border-b border-[#222e35] bg-[#202c33] px-4 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 select-none">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              if (!imgError) setIsAvatarOpen(true);
+            }}
+            title="Lihat foto profil"
+            aria-label="Lihat foto profil Ahyeon"
+            className="relative flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full bg-[#374248] transition hover:opacity-90 active:scale-95"
+          >
+            {!imgError ? (
+              <img
+                src="/ahyeon.jpg"
+                alt="Ahyeon"
+                onError={() => setImgError(true)}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#00a884] to-[#005c4b] text-sm font-semibold text-[#e9edef]">
+                A
+              </div>
+            )}
+          </button>
+
+          <div className="leading-tight">
+            <h1 className="text-[15px] font-medium text-[#e9edef]">Ahyeon</h1>
+            <p
+              className={`text-xs ${
+                isTyping ? 'text-[#00a884]' : 'text-[#8696a0]'
+              }`}
+            >
+              {isTyping ? 'mengetik...' : 'online'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={onVideoCallClick}
+            title="Video call"
+            aria-label="Video call"
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[#aebac1] transition hover:bg-[#374248]/60 hover:text-[#e9edef] active:scale-95"
+          >
+            <Video className="h-5 w-5" />
+          </button>
+          <button
+            type="button"
+            onClick={onCallClick}
+            title="Voice call"
+            aria-label="Voice call"
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[#aebac1] transition hover:bg-[#374248]/60 hover:text-[#e9edef] active:scale-95"
+          >
+            <Phone className="h-[18px] w-[18px]" />
+          </button>
+          <button
+            type="button"
+            onClick={onResetClick}
+            title="Reset chat"
+            aria-label="Reset chat"
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[#aebac1] transition hover:bg-[#374248]/60 hover:text-rose-400 active:scale-95"
+          >
+            <RotateCcw className="h-[18px] w-[18px]" />
+          </button>
+        </div>
+      </header>
+
+      {isAvatarOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Foto profil Ahyeon"
+          onClick={() => setIsAvatarOpen(false)}
+          className="fixed inset-0 z-50 flex flex-col bg-[#0b141a]/95 backdrop-blur-sm"
+        >
+          <div className="flex items-center justify-between bg-[#111b21]/80 px-5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
+            <div className="flex items-center gap-3">
+              <img
+                src="/ahyeon.jpg"
+                alt="Ahyeon"
+                className="h-9 w-9 rounded-full object-cover"
+              />
+              <span className="text-[15px] font-medium text-[#e9edef]">
+                Ahyeon
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsAvatarOpen(false)}
+              title="Tutup"
+              aria-label="Tutup foto profil"
+              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[#aebac1] transition hover:bg-[#374248]/60 hover:text-[#e9edef]"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          <div
+            className="flex flex-1 items-center justify-center p-4"
+            onClick={() => setIsAvatarOpen(false)}
+          >
+            <img
+              src="/ahyeon.jpg"
+              alt="Foto profil Ahyeon"
+              onClick={(e) => e.stopPropagation()}
+              className="animate-message max-h-[82vh] max-w-[90vw] rounded-lg object-contain shadow-2xl"
+            />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
