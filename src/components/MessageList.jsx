@@ -9,7 +9,7 @@ export default function MessageList({ messages, isTyping }) {
   }, [messages, isTyping]);
 
   return (
-    <div className="wa-wallpaper chat-scroll flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-[8%]">
+    <div className="wa-wallpaper chat-scroll flex-1 overflow-y-auto overscroll-contain px-4 pt-[calc(4.75rem+env(safe-area-inset-top))] pb-[calc(4.75rem+env(safe-area-inset-bottom))] sm:px-[8%] md:py-4">
       {/* Date Pill */}
       <div className="mb-4 flex justify-center">
         <span className="rounded-lg bg-[#182229] px-3 py-1 text-[11.5px] font-medium tracking-wide text-[#8696a0] uppercase shadow-sm select-none">
