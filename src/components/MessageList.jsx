@@ -5,13 +5,29 @@ import {
   getDateKey,
 } from '../services/presenceStore.js';
 
-export default function MessageList({ messages, isTyping, onReply }) {
+export default function MessageList({
+  messages,
+  isTyping,
+  displayName = 'Ahyeon',
+  searchQuery = '',
+  activeMatchId = null,
+  onReply,
+}) {
   const endRef = useRef(null);
   const todayKey = getDateKey(new Date());
 
   useEffect(() => {
+    if (activeMatchId) return;
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isTyping]);
+  }, [messages, isTyping, activeMatchId]);
+
+  useEffect(() => {
+    if (!activeMatchId) return;
+    const target = document.getElementById(`msg-${activeMatchId}`);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [activeMatchId]);
 
   const getMessageDateKey = (msg) => {
     if (typeof msg?.createdAt === 'number') {
@@ -75,6 +91,11 @@ export default function MessageList({ messages, isTyping, onReply }) {
                   <MessageBubble
                     message={msg}
                     showTail={showTail}
+                    displayName={displayName}
+                    searchQuery={searchQuery}
+                    isSearchActiveMatch={Boolean(
+                      activeMatchId && msg.id === activeMatchId
+                    )}
                     onReply={onReply}
                   />
                 </div>

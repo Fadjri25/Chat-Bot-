@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Header from './components/Header.jsx';
 import MessageList from './components/MessageList.jsx';
 import ChatInput from './components/ChatInput.jsx';
+import ContactInfoModal from './components/ContactInfoModal.jsx';
+import ChatSearchBar from './components/ChatSearchBar.jsx';
 
 import {
   extractMemoryUpdates,
@@ -16,6 +18,7 @@ import {
 import {
   formatLastSeenLabel,
   formatTimeContextForPrompt,
+  getMoodForTime,
   getTemporalContext,
   loadPresenceMeta,
   recordBotInteraction,
@@ -31,9 +34,20 @@ import {
 } from './data/papCatalog.js';
 
 const STORAGE_KEY = 'ahyeon_dm_chat_messages';
+const NICKNAME_STORAGE_KEY = 'ahyeon_contact_nickname_v1';
 const MEMORY_SYNC_INTERVAL_TURNS = 8;
 const PROACTIVE_CHECK_INTERVAL_MS = 10 * 60 * 1000;
 const ONLINE_IDLE_DROP_MS = 7000;
+
+function loadContactNickname() {
+  try {
+    const saved = localStorage.getItem(NICKNAME_STORAGE_KEY);
+    if (saved && saved.trim()) return saved.trim().slice(0, 28);
+  } catch {
+    // Ignore storage errors
+  }
+  return 'Ahyeon';
+}
 
 function formatTime(date = new Date()) {
   return date.toLocaleTimeString('id-ID', {
@@ -95,6 +109,11 @@ export default function App() {
   const [isTyping, setIsTyping] = useState(false);
   const [activityStatus, setActivityStatus] = useState('last_seen'); // 'last_seen' | 'online' | 'typing'
   const [replyingTo, setReplyingTo] = useState(null);
+  const [displayName, setDisplayName] = useState(loadContactNickname);
+  const [isContactInfoOpen, setIsContactInfoOpen] = useState(false);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeSearchIndex, setActiveSearchIndex] = useState(0);
   const [lastSeenTick, setLastSeenTick] = useState(0);
   const [toast, setToast] = useState(null);
   const [viewportStyle, setViewportStyle] = useState({});
@@ -222,6 +241,74 @@ export default function App() {
     if (lastBotActivityMs) return formatLastSeenLabel(lastBotActivityMs);
     return 'online';
   }, [activityStatus, isTyping, lastBotActivityMs, lastSeenTick]);
+
+  const currentStatusNote = useMemo(
+    () => getMoodForTime(new Date()).statusNote,
+    [lastSeenTick]
+  );
+
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return messages
+      .filter((msg) => String(msg.text || '').toLowerCase().includes(q))
+      .map((msg) => msg.id);
+  }, [messages, searchQuery]);
+
+  useEffect(() => {
+    if (searchMatches.length === 0) {
+      setActiveSearchIndex(0);
+    } else {
+      // Jump to latest match by default
+      setActiveSearchIndex(searchMatches.length - 1);
+    }
+  }, [searchQuery, searchMatches.length]);
+
+  const activeMatchId =
+    isSearchOpen && searchMatches.length > 0
+      ? searchMatches[Math.min(activeSearchIndex, searchMatches.length - 1)]
+      : null;
+
+  const handleUpdateDisplayName = (newName) => {
+    const cleaned = String(newName || '').trim().slice(0, 28) || 'Ahyeon';
+    setDisplayName(cleaned);
+    try {
+      localStorage.setItem(NICKNAME_STORAGE_KEY, cleaned);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleSearchPrev = () => {
+    if (searchMatches.length === 0) return;
+    setActiveSearchIndex((prev) =>
+      prev <= 0 ? searchMatches.length - 1 : prev - 1
+    );
+  };
+
+  const handleSearchNext = () => {
+    if (searchMatches.length === 0) return;
+    setActiveSearchIndex((prev) =>
+      prev >= searchMatches.length - 1 ? 0 : prev + 1
+    );
+  };
+
+  const handleCloseSearch = () => {
+    setIsSearchOpen(false);
+    setSearchQuery('');
+    setActiveSearchIndex(0);
+  };
+
+  const handleManualNotifRequest = async () => {
+    const result = await requestNotificationPermissionSafe();
+    if (result === 'granted') {
+      showToast('Notifikasi aktif');
+    } else if (result === 'denied') {
+      showToast('Notifikasi diblokir di pengaturan browser');
+    } else {
+      showToast('Browser ini belum mendukung notifikasi web');
+    }
+  };
 
   const showToast = (message) => {
     setToast(message);
@@ -617,17 +704,31 @@ export default function App() {
       className="fixed inset-0 flex w-full items-center justify-center overflow-hidden bg-[#111b21] md:static md:h-[100dvh] md:p-4"
     >
       <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#0b141a] md:h-[min(900px,95dvh)] md:max-w-4xl md:rounded-lg md:border md:border-[#222e35] md:shadow-2xl md:shadow-black/60">
-        <Header
-          isTyping={isTyping}
-          statusText={headerStatusText}
-          onVideoCallClick={handleVideoCallClick}
-          onCallClick={handleCallClick}
-        />
+        {isSearchOpen ? (
+          <ChatSearchBar
+            query={searchQuery}
+            onQueryChange={setSearchQuery}
+            matchCount={searchMatches.length}
+            activeIndex={activeSearchIndex}
+            onPrev={handleSearchPrev}
+            onNext={handleSearchNext}
+            onClose={handleCloseSearch}
+          />
+        ) : (
+          <Header
+            isTyping={isTyping}
+            statusText={headerStatusText}
+            displayName={displayName}
+            onOpenContactInfo={() => setIsContactInfoOpen(true)}
+            onVideoCallClick={handleVideoCallClick}
+            onCallClick={handleCallClick}
+          />
+        )}
 
         {toast && (
           <div
             role="status"
-            className="animate-message absolute top-16 left-1/2 z-20 -translate-x-1/2 rounded-full border border-[#2a3942] bg-[#182229]/95 px-4 py-1.5 text-xs font-medium text-[#e9edef] shadow-lg backdrop-blur-md"
+            className="animate-message absolute top-16 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#2a3942] bg-[#182229]/95 px-4 py-1.5 text-xs font-medium text-[#e9edef] shadow-lg backdrop-blur-md"
           >
             {toast}
           </div>
@@ -636,14 +737,31 @@ export default function App() {
         <MessageList
           messages={messages}
           isTyping={isTyping}
+          displayName={displayName}
+          searchQuery={isSearchOpen ? searchQuery : ''}
+          activeMatchId={activeMatchId}
           onReply={handleSelectReply}
         />
         <ChatInput
           onSendMessage={handleSendMessage}
           onDummyFeatureClick={handleDummyFeatureClick}
+          displayName={displayName}
           replyingTo={replyingTo}
           onCancelReply={() => setReplyingTo(null)}
           disabled={false}
+        />
+
+        <ContactInfoModal
+          isOpen={isContactInfoOpen}
+          onClose={() => setIsContactInfoOpen(false)}
+          displayName={displayName}
+          onUpdateDisplayName={handleUpdateDisplayName}
+          statusNote={currentStatusNote}
+          messages={messages}
+          onVoiceCallClick={handleCallClick}
+          onVideoCallClick={handleVideoCallClick}
+          onSearchClick={() => setIsSearchOpen(true)}
+          onRequestNotifications={handleManualNotifRequest}
         />
       </div>
     </div>

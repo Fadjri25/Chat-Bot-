@@ -1,17 +1,41 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, CheckCheck, Reply, X } from 'lucide-react';
+import { triggerHaptic } from '../utils/haptics.js';
 
-function renderFormattedText(text) {
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function renderWithSearchHighlight(text, query, keyPrefix) {
+  const q = String(query || '').trim();
+  if (!q) return text;
+  const regex = new RegExp(`(${escapeRegExp(q)})`, 'gi');
+  const pieces = text.split(regex);
+  return pieces.map((piece, idx) =>
+    idx % 2 === 1 ? (
+      <mark
+        key={`${keyPrefix}-m-${idx}`}
+        className="rounded-sm bg-amber-400/35 px-0.5 text-amber-100"
+      >
+        {piece}
+      </mark>
+    ) : (
+      piece
+    )
+  );
+}
+
+function renderFormattedText(text, searchQuery = '') {
   const parts = text.split(/(\*[^*]+\*)/g);
   return parts.map((part, index) => {
     if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
       return (
         <em key={index} className="italic">
-          {part.slice(1, -1)}
+          {renderWithSearchHighlight(part.slice(1, -1), searchQuery, `em-${index}`)}
         </em>
       );
     }
-    return part;
+    return renderWithSearchHighlight(part, searchQuery, `tx-${index}`);
   });
 }
 
@@ -26,13 +50,21 @@ function renderStatusIcon(status) {
   return <CheckCheck className="h-[15px] w-[15px] text-[#53bdeb]" />;
 }
 
-export default function MessageBubble({ message, showTail = true, onReply }) {
+export default function MessageBubble({
+  message,
+  showTail = true,
+  displayName = 'Ahyeon',
+  searchQuery = '',
+  isSearchActiveMatch = false,
+  onReply,
+}) {
   const isUser = message.sender === 'user';
   const [isImageOpen, setIsImageOpen] = useState(false);
   const [imgError, setImgError] = useState(false);
   const [swipeX, setSwipeX] = useState(0);
 
   const touchStartRef = useRef({ x: 0, y: 0, tracking: false, swiping: false });
+  const longPressTimerRef = useRef(null);
   const showImage = Boolean(message.imageUrl) && !imgError;
 
   useEffect(() => {
@@ -44,23 +76,47 @@ export default function MessageBubble({ message, showTail = true, onReply }) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isImageOpen]);
 
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+    };
+  }, []);
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
   const handleTouchStart = (e) => {
-    if (!onReply || e.touches.length !== 1) return;
+    if (e.touches.length !== 1) return;
     const touch = e.touches[0];
     touchStartRef.current = {
       x: touch.clientX,
       y: touch.clientY,
-      tracking: true,
+      tracking: Boolean(onReply),
       swiping: false,
     };
+
+    clearLongPress();
+    longPressTimerRef.current = setTimeout(() => {
+      triggerHaptic(12);
+    }, 450);
   };
 
   const handleTouchMove = (e) => {
     const state = touchStartRef.current;
-    if (!state.tracking || e.touches.length !== 1) return;
+    if (e.touches.length !== 1) return;
     const touch = e.touches[0];
     const dx = touch.clientX - state.x;
     const dy = touch.clientY - state.y;
+
+    if (Math.abs(dx) > 8 || Math.abs(dy) > 8) {
+      clearLongPress();
+    }
+
+    if (!state.tracking) return;
 
     if (!state.swiping) {
       if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
@@ -78,8 +134,10 @@ export default function MessageBubble({ message, showTail = true, onReply }) {
   };
 
   const handleTouchEnd = () => {
+    clearLongPress();
     const state = touchStartRef.current;
     if (state.swiping && swipeX >= 42) {
+      triggerHaptic(10);
       onReply?.(message);
     }
     touchStartRef.current = { x: 0, y: 0, tracking: false, swiping: false };
@@ -87,12 +145,13 @@ export default function MessageBubble({ message, showTail = true, onReply }) {
   };
 
   const replyLabel =
-    message.replyTo?.sender === 'user' ? 'Kamu' : 'Ahyeon';
+    message.replyTo?.sender === 'user' ? 'Kamu' : displayName;
   const replyIsUser = message.replyTo?.sender === 'user';
 
   return (
     <>
       <div
+        id={`msg-${message.id}`}
         className={`animate-message group relative flex w-full items-center gap-1.5 ${
           isUser ? 'justify-end' : 'justify-start'
         } ${message.reaction ? 'mb-3' : ''}`}
@@ -115,7 +174,10 @@ export default function MessageBubble({ message, showTail = true, onReply }) {
         {isUser && onReply && (
           <button
             type="button"
-            onClick={() => onReply(message)}
+            onClick={() => {
+              triggerHaptic(10);
+              onReply(message);
+            }}
             title="Balas pesan"
             aria-label="Balas pesan"
             className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#1f2428]/75 text-[#aebac1] opacity-0 transition hover:bg-[#374248] hover:text-[#e9edef] focus:opacity-100 group-hover:opacity-100 active:scale-95"
@@ -129,11 +191,11 @@ export default function MessageBubble({ message, showTail = true, onReply }) {
             transform: swipeX > 0 ? `translateX(${swipeX}px)` : undefined,
             transition: swipeX === 0 ? 'transform 160ms ease-out' : 'none',
           }}
-          className={`relative max-w-[82%] rounded-lg px-3.5 py-2 text-[14.2px] leading-relaxed text-[#e9edef] shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] md:max-w-[70%] ${
+          className={`relative max-w-[82%] rounded-lg px-3.5 py-2 text-[14.2px] leading-relaxed text-[#e9edef] shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] transition-[box-shadow] duration-300 md:max-w-[70%] ${
             isUser
               ? `${showTail ? 'rounded-tr-none' : ''} bg-[#005c4b]`
               : `${showTail ? 'rounded-tl-none' : ''} bg-[#202c33]`
-          }`}
+          } ${isSearchActiveMatch ? 'ring-2 ring-amber-400/75' : ''}`}
         >
           {/* Small WhatsApp bubble tail (only on first bubble of a burst) */}
           {showTail &&
@@ -188,13 +250,16 @@ export default function MessageBubble({ message, showTail = true, onReply }) {
           {showImage && (
             <button
               type="button"
-              onClick={() => setIsImageOpen(true)}
+              onClick={() => {
+                triggerHaptic(10);
+                setIsImageOpen(true);
+              }}
               className="mb-2 block w-full cursor-pointer overflow-hidden rounded-lg bg-[#111b21]/50 text-left focus:outline-none"
               aria-label="Lihat foto penuh"
             >
               <img
                 src={message.imageUrl}
-                alt="PAP dari Ahyeon"
+                alt={`PAP dari ${displayName}`}
                 onError={() => setImgError(true)}
                 className="max-h-64 w-full rounded-lg object-cover transition hover:opacity-95"
               />
@@ -203,7 +268,7 @@ export default function MessageBubble({ message, showTail = true, onReply }) {
 
           <div className="flex flex-wrap items-end justify-end gap-x-3 gap-y-0.5">
             <span className="min-w-0 flex-1 break-words whitespace-pre-wrap">
-              {renderFormattedText(message.text)}
+              {renderFormattedText(message.text, searchQuery)}
             </span>
             <span
               className={`ml-auto flex shrink-0 translate-y-[2px] items-center gap-0.5 text-[11px] leading-none select-none ${
@@ -232,7 +297,10 @@ export default function MessageBubble({ message, showTail = true, onReply }) {
         {!isUser && onReply && (
           <button
             type="button"
-            onClick={() => onReply(message)}
+            onClick={() => {
+              triggerHaptic(10);
+              onReply(message);
+            }}
             title="Balas pesan"
             aria-label="Balas pesan"
             className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#1f2428]/75 text-[#aebac1] opacity-0 transition hover:bg-[#374248] hover:text-[#e9edef] focus:opacity-100 group-hover:opacity-100 active:scale-95"
@@ -267,7 +335,7 @@ export default function MessageBubble({ message, showTail = true, onReply }) {
           >
             <img
               src={message.imageUrl}
-              alt="PAP dari Ahyeon"
+              alt={`PAP dari ${displayName}`}
               onClick={(e) => e.stopPropagation()}
               className="animate-message max-h-[85vh] max-w-[92vw] rounded-lg object-contain shadow-2xl"
             />

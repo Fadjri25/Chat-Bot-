@@ -8,10 +8,12 @@ import {
   Square,
   X,
 } from 'lucide-react';
+import { triggerHaptic } from '../utils/haptics.js';
 
 export default function ChatInput({
   onSendMessage,
   onDummyFeatureClick,
+  displayName = 'Ahyeon',
   replyingTo,
   onCancelReply,
   disabled,
@@ -119,6 +121,7 @@ export default function ChatInput({
     if (isListening) stopListening();
     const trimmed = text.trim();
     if (!trimmed || disabled) return;
+    triggerHaptic(10);
     onSendMessage(trimmed);
     setText('');
   };
@@ -140,7 +143,7 @@ export default function ChatInput({
                 replyIsUser ? 'text-[#53bdeb]' : 'text-[#00a884]'
               }`}
             >
-              {replyIsUser ? 'Kamu' : 'Ahyeon'}
+              {replyIsUser ? 'Kamu' : displayName}
             </p>
             <p className="truncate text-xs text-[#aebac1]">
               {replyingTo.text}

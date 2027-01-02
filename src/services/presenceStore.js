@@ -111,6 +111,49 @@ function getPartOfDay(hour) {
   return 'dini hari';
 }
 
+export function getMoodForTime(now = new Date()) {
+  const hour = now.getHours();
+  const day = now.getDay();
+  const isWeekend = day === 0 || day === 6;
+
+  if (hour >= 5 && hour < 11) {
+    return {
+      moodHint: isWeekend
+        ? 'santai banget, baru bangun di akhir pekan dan masih agak ngantuk'
+        : 'baru bangun/pagi santai, energi pelan tapi ramah',
+      statusNote: isWeekend
+        ? 'weekend, masih rebahan ☕'
+        : 'pagi, masih ngantuk dikit',
+    };
+  }
+  if (hour >= 11 && hour < 15) {
+    return {
+      moodHint: isWeekend
+        ? 'cukup luang dan santai di siang hari'
+        : 'agak sibuk dikit di sela aktivitas/latihan siang, balas to-the-point tapi tetap akrab',
+      statusNote: isWeekend ? 'lagi nyantai siang ini' : 'sela latihan siang 🎧',
+    };
+  }
+  if (hour >= 15 && hour < 18) {
+    return {
+      moodHint: 'mulai rileks sore hari, suasana hati ringan dan cukup antusias',
+      statusNote: 'break sore bentar ✨',
+    };
+  }
+  if (hour >= 18 && hour < 23) {
+    return {
+      moodHint:
+        'lebih talkative, ekspresif, dan excited buat ngobrol santai malam ini',
+      statusNote: 'lagi santai, gas ngobrol',
+    };
+  }
+  return {
+    moodHint:
+      'larut malam, lebih chill, pelan, sedikit ngantuk tapi tetap hangat menemani ngobrol',
+    statusNote: 'lowkey ngantuk 🌙',
+  };
+}
+
 function isLikelyUnfinishedMessage(text) {
   const trimmed = String(text || '').trim().toLowerCase();
   if (!trimmed) return false;
@@ -242,6 +285,7 @@ export function getTemporalContext(
   });
   const dateStr = `${now.getDate()} ${MONTHS_SHORT_ID[now.getMonth()] || ''} ${now.getFullYear()}`;
   const partOfDay = getPartOfDay(now.getHours());
+  const { moodHint, statusNote } = getMoodForTime(now);
   const timezone =
     Intl.DateTimeFormat().resolvedOptions().timeZone || 'local';
 
@@ -285,6 +329,8 @@ export function getTemporalContext(
     dateStr,
     timeStr,
     partOfDay,
+    moodHint,
+    statusNote,
     timezone,
     lastInteractionAt,
     elapsedHours,
@@ -318,6 +364,7 @@ export function formatTimeContextForPrompt(ctx) {
     `- Interaksi terakhir: ${gapDesc}`,
     `- Status ganti hari: ${ctx.isNewDay ? 'YA (sudah ganti hari sejak chat terakhir)' : 'TIDAK (masih hari yang sama)'}`,
     `- Obrolan gantung / belum kelar: ${ctx.hasUnfinishedThread ? `YA${ctx.activeThreadHint ? ` ("${ctx.activeThreadHint}")` : ''}` : 'TIDAK'}`,
+    ...(ctx.moodHint ? [`- Energi / mood saat ini: ${ctx.moodHint}`] : []),
     `</TIME_CONTEXT>`,
   ];
 
