@@ -212,21 +212,6 @@ export default function App() {
     }
   };
 
-  const handleResetChat = () => {
-    const confirmed = window.confirm('Hapus semua riwayat chat dengan Ahyeon?');
-    if (!confirmed) return;
-
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore storage errors
-    }
-
-    setIsTyping(false);
-    setMessages(createInitialMessages());
-    showToast('Riwayat chat direset');
-  };
-
   const handleCallClick = () => {
     showToast('Fitur voice call segera hadir');
   };
@@ -247,11 +232,8 @@ export default function App() {
       <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#0b141a] md:h-[min(900px,95dvh)] md:max-w-4xl md:rounded-lg md:border md:border-[#222e35] md:shadow-2xl md:shadow-black/60">
         <Header
           isTyping={isTyping}
-          isSyncingMemory={isSyncingMemory}
-          onSyncMemoryClick={() => syncMemory(messages, { silent: false })}
           onVideoCallClick={handleVideoCallClick}
           onCallClick={handleCallClick}
-          onResetClick={handleResetChat}
         />
 
         {toast && (

@@ -1,20 +1,10 @@
 import { useEffect, useState } from 'react';
-import {
-  Brain,
-  ChevronLeft,
-  Phone,
-  RotateCcw,
-  Video,
-  X,
-} from 'lucide-react';
+import { ChevronLeft, Phone, Video, X } from 'lucide-react';
 
 export default function Header({
   isTyping,
-  isSyncingMemory,
-  onSyncMemoryClick,
   onVideoCallClick,
   onCallClick,
-  onResetClick,
 }) {
   const [imgError, setImgError] = useState(false);
   const [isAvatarOpen, setIsAvatarOpen] = useState(false);
@@ -78,32 +68,6 @@ export default function Header({
               {isTyping ? 'mengetik...' : 'online'}
             </p>
           </div>
-
-          <div className="flex shrink-0 items-center gap-0.5">
-            <button
-              type="button"
-              onClick={onSyncMemoryClick}
-              disabled={isSyncingMemory}
-              title="Sync Memory"
-              aria-label="Sync Memory"
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[#aebac1] transition hover:text-[#00a884] active:scale-95 disabled:opacity-50"
-            >
-              <Brain
-                className={`h-4 w-4 ${
-                  isSyncingMemory ? 'animate-pulse text-[#00a884]' : ''
-                }`}
-              />
-            </button>
-            <button
-              type="button"
-              onClick={onResetClick}
-              title="Reset chat"
-              aria-label="Reset chat"
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[#aebac1] transition hover:text-rose-400 active:scale-95"
-            >
-              <RotateCcw className="h-4 w-4" />
-            </button>
-          </div>
         </div>
 
         <div className="pointer-events-auto flex shrink-0 items-center gap-0.5 rounded-full border border-white/10 bg-[#1f2428]/85 px-2 py-1 backdrop-blur-md">
@@ -157,9 +121,8 @@ export default function Header({
           <div className="leading-tight">
             <h1 className="text-[15px] font-medium text-[#e9edef]">Ahyeon</h1>
             <p
-              className={`text-xs ${
-                isTyping ? 'text-[#00a884]' : 'text-[#8696a0]'
-              }`}
+              className={`text-xs ${isTyping ? 'text-[#00a884]' : 'text-[#8696a0]'
+                }`}
             >
               {isTyping ? 'mengetik...' : 'online'}
             </p>
@@ -167,20 +130,6 @@ export default function Header({
         </div>
 
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={onSyncMemoryClick}
-            disabled={isSyncingMemory}
-            title="Sync Memory"
-            aria-label="Sync Memory"
-            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[#aebac1] transition hover:bg-[#374248]/60 hover:text-[#00a884] active:scale-95 disabled:opacity-50"
-          >
-            <Brain
-              className={`h-[18px] w-[18px] ${
-                isSyncingMemory ? 'animate-pulse text-[#00a884]' : ''
-              }`}
-            />
-          </button>
           <button
             type="button"
             onClick={onVideoCallClick}
@@ -198,15 +147,6 @@ export default function Header({
             className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[#aebac1] transition hover:bg-[#374248]/60 hover:text-[#e9edef] active:scale-95"
           >
             <Phone className="h-[18px] w-[18px]" />
-          </button>
-          <button
-            type="button"
-            onClick={onResetClick}
-            title="Reset chat"
-            aria-label="Reset chat"
-            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[#aebac1] transition hover:bg-[#374248]/60 hover:text-rose-400 active:scale-95"
-          >
-            <RotateCcw className="h-[18px] w-[18px]" />
           </button>
         </div>
       </header>

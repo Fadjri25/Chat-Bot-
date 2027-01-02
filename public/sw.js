@@ -1,6 +1,6 @@
-const CACHE_NAME = 'ahyeon-chat-v1';
+const CACHE_NAME = 'ahyeon-chat-v2';
 
-self.addEventListener('install', (event) => {
+self.addEventListener('install', () => {
   self.skipWaiting();
 });
 
