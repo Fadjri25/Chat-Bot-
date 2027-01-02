@@ -5,7 +5,7 @@ import {
   getDateKey,
 } from '../services/presenceStore.js';
 
-export default function MessageList({ messages, isTyping }) {
+export default function MessageList({ messages, isTyping, onReply }) {
   const endRef = useRef(null);
   const todayKey = getDateKey(new Date());
 
@@ -72,7 +72,11 @@ export default function MessageList({ messages, isTyping }) {
                   </div>
                 )}
                 <div className={spacingClass}>
-                  <MessageBubble message={msg} showTail={showTail} />
+                  <MessageBubble
+                    message={msg}
+                    showTail={showTail}
+                    onReply={onReply}
+                  />
                 </div>
               </Fragment>
             );

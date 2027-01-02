@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Header from './components/Header.jsx';
 import MessageList from './components/MessageList.jsx';
 import ChatInput from './components/ChatInput.jsx';
@@ -14,6 +14,7 @@ import {
   mergeMemoryUpdates,
 } from './services/memoryStore.js';
 import {
+  formatLastSeenLabel,
   formatTimeContextForPrompt,
   getTemporalContext,
   loadPresenceMeta,
@@ -32,6 +33,7 @@ import {
 const STORAGE_KEY = 'ahyeon_dm_chat_messages';
 const MEMORY_SYNC_INTERVAL_TURNS = 8;
 const PROACTIVE_CHECK_INTERVAL_MS = 10 * 60 * 1000;
+const ONLINE_IDLE_DROP_MS = 7000;
 
 function formatTime(date = new Date()) {
   return date.toLocaleTimeString('id-ID', {
@@ -43,6 +45,10 @@ function formatTime(date = new Date()) {
 function getBubbleDelayMs(text) {
   const length = String(text || '').length;
   return Math.min(1600, Math.max(600, 480 + length * 15));
+}
+
+function getRandomBetween(min, max) {
+  return Math.floor(min + Math.random() * (max - min));
 }
 
 function sleep(ms) {
@@ -67,7 +73,13 @@ function loadMessages() {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) {
       const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed)) return parsed;
+      if (Array.isArray(parsed)) {
+        return parsed.map((msg, index) => ({
+          ...msg,
+          id: msg?.id || `legacy-${index}-${msg?.createdAt || 0}`,
+          ...(msg?.sender === 'user' && !msg?.status ? { status: 'read' } : {}),
+        }));
+      }
     }
   } catch {
     // Fallback to initial message if localStorage is unavailable or corrupted
@@ -81,6 +93,9 @@ export default function App() {
   const [presenceMeta, setPresenceMeta] = useState(loadPresenceMeta);
   const [isSyncingMemory, setIsSyncingMemory] = useState(false);
   const [isTyping, setIsTyping] = useState(false);
+  const [activityStatus, setActivityStatus] = useState('last_seen'); // 'last_seen' | 'online' | 'typing'
+  const [replyingTo, setReplyingTo] = useState(null);
+  const [lastSeenTick, setLastSeenTick] = useState(0);
   const [toast, setToast] = useState(null);
   const [viewportStyle, setViewportStyle] = useState({});
 
@@ -88,6 +103,7 @@ export default function App() {
   const deliveryTokenRef = useRef(0);
   const isNudgeInFlightRef = useRef(false);
   const hasRequestedNotifRef = useRef(false);
+  const statusTimersRef = useRef([]);
 
   // Refs for latest state inside timers / visibility listeners
   const messagesRef = useRef(messages);
@@ -110,6 +126,38 @@ export default function App() {
   useEffect(() => {
     isTypingRef.current = isTyping;
   }, [isTyping]);
+
+  const clearStatusTimers = () => {
+    for (const id of statusTimersRef.current) {
+      clearTimeout(id);
+    }
+    statusTimersRef.current = [];
+  };
+
+  const scheduleOnlineCooldown = () => {
+    clearStatusTimers();
+    setActivityStatus('online');
+    const dropTimer = setTimeout(() => {
+      if (!isTypingRef.current) {
+        setActivityStatus('last_seen');
+      }
+    }, ONLINE_IDLE_DROP_MS);
+    statusTimersRef.current.push(dropTimer);
+  };
+
+  const updateMessageById = (messageId, patch) => {
+    setMessages((prev) =>
+      prev.map((msg) => (msg.id === messageId ? { ...msg, ...patch } : msg))
+    );
+  };
+
+  // Refresh "terakhir dilihat" label periodically (e.g. crossing midnight)
+  useEffect(() => {
+    const id = setInterval(() => {
+      setLastSeenTick((t) => t + 1);
+    }, 60 * 1000);
+    return () => clearInterval(id);
+  }, []);
 
   useEffect(() => {
     const vv = window.visualViewport;
@@ -150,9 +198,30 @@ export default function App() {
   useEffect(() => {
     return () => {
       deliveryTokenRef.current += 1;
+      clearStatusTimers();
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, []);
+
+  const lastBotActivityMs = useMemo(() => {
+    const lastBotMsg = [...messages]
+      .reverse()
+      .find((m) => m.sender === 'bot' && typeof m.createdAt === 'number');
+    const fromMeta =
+      typeof presenceMeta?.lastBotAt === 'number'
+        ? presenceMeta.lastBotAt
+        : null;
+    const fromMsg = lastBotMsg?.createdAt ?? null;
+    if (fromMeta && fromMsg) return Math.max(fromMeta, fromMsg);
+    return fromMeta || fromMsg || null;
+  }, [messages, presenceMeta?.lastBotAt]);
+
+  const headerStatusText = useMemo(() => {
+    if (activityStatus === 'typing' || isTyping) return 'mengetik...';
+    if (activityStatus === 'online') return 'online';
+    if (lastBotActivityMs) return formatLastSeenLabel(lastBotActivityMs);
+    return 'online';
+  }, [activityStatus, isTyping, lastBotActivityMs, lastSeenTick]);
 
   const showToast = (message) => {
     setToast(message);
@@ -204,7 +273,10 @@ export default function App() {
       : [];
 
     if (cleanBubbles.length === 0) {
-      if (token === deliveryTokenRef.current) setIsTyping(false);
+      if (token === deliveryTokenRef.current) {
+        setIsTyping(false);
+        scheduleOnlineCooldown();
+      }
       return [];
     }
 
@@ -215,6 +287,7 @@ export default function App() {
 
       if (i > 0) {
         setIsTyping(true);
+        setActivityStatus('typing');
         await sleep(getBubbleDelayMs(cleanBubbles[i]));
         if (token !== deliveryTokenRef.current) break;
       }
@@ -249,6 +322,7 @@ export default function App() {
 
       if (isLast) {
         setIsTyping(false);
+        scheduleOnlineCooldown();
       }
     }
 
@@ -279,7 +353,13 @@ export default function App() {
     const token = ++deliveryTokenRef.current;
 
     try {
+      clearStatusTimers();
+      setActivityStatus('online');
+      await sleep(500);
+      if (token !== deliveryTokenRef.current) return;
+
       setIsTyping(true);
+      setActivityStatus('typing');
       const memorySummary = formatMemoryForPrompt(currentVault);
       const timeBlock = formatTimeContextForPrompt(timeCtx);
       const result = await generateProactiveMessage(
@@ -289,7 +369,10 @@ export default function App() {
       );
 
       if (token !== deliveryTokenRef.current || !result?.messages?.length) {
-        if (token === deliveryTokenRef.current) setIsTyping(false);
+        if (token === deliveryTokenRef.current) {
+          setIsTyping(false);
+          setActivityStatus('last_seen');
+        }
         return;
       }
 
@@ -332,10 +415,20 @@ export default function App() {
     };
   }, []);
 
+  const handleSelectReply = (message) => {
+    if (!message) return;
+    setReplyingTo({
+      id: message.id,
+      sender: message.sender,
+      text: message.text,
+    });
+  };
+
   const handleSendMessage = async (text) => {
     // Cancel any ongoing multi-bubble delivery or proactive nudge safely
     const token = ++deliveryTokenRef.current;
     isNudgeInFlightRef.current = false;
+    clearStatusTimers();
 
     // Request notification permission safely once on a user interaction
     if (!hasRequestedNotifRef.current) {
@@ -346,17 +439,28 @@ export default function App() {
     }
 
     const now = new Date();
+    const userMsgId = `user-${now.getTime()}-${Math.floor(Math.random() * 1000)}`;
+    const activeReply = replyingTo
+      ? {
+          id: replyingTo.id,
+          sender: replyingTo.sender,
+          text: replyingTo.text,
+        }
+      : null;
+
     const userMessage = {
-      id: `user-${now.getTime()}`,
+      id: userMsgId,
       sender: 'user',
       text,
       timestamp: formatTime(now),
       createdAt: now.getTime(),
+      status: 'sent',
+      ...(activeReply ? { replyTo: activeReply } : {}),
     };
 
+    setReplyingTo(null);
     const updatedMessages = [...messagesRef.current, userMessage];
     setMessages(updatedMessages);
-    setIsTyping(true);
 
     const nextPresence = recordUserInteraction(
       presenceMetaRef.current,
@@ -365,6 +469,37 @@ export default function App() {
     );
     presenceMetaRef.current = nextPresence;
     setPresenceMeta(nextPresence);
+
+    // Stage 1: 'sent' -> 'delivered' (~450-750ms)
+    const deliveredDelay = getRandomBetween(420, 720);
+    // Stage 2: Ahyeon comes 'online' & marks message 'read' (~650-1350ms)
+    const onlineDelay = Math.max(deliveredDelay + 220, getRandomBetween(650, 1300));
+
+    let didMarkRead = false;
+    const markReadAndOnline = () => {
+      if (token !== deliveryTokenRef.current || didMarkRead) return;
+      didMarkRead = true;
+      updateMessageById(userMsgId, { status: 'read' });
+      setActivityStatus('online');
+    };
+
+    const deliveredTimer = setTimeout(() => {
+      if (token !== deliveryTokenRef.current || didMarkRead) return;
+      updateMessageById(userMsgId, { status: 'delivered' });
+    }, deliveredDelay);
+
+    const onlineTimer = setTimeout(() => {
+      if (token !== deliveryTokenRef.current) return;
+      markReadAndOnline();
+      const typingTimer = setTimeout(() => {
+        if (token !== deliveryTokenRef.current) return;
+        setIsTyping(true);
+        setActivityStatus('typing');
+      }, 250);
+      statusTimersRef.current.push(typingTimer);
+    }, onlineDelay);
+
+    statusTimersRef.current.push(deliveredTimer, onlineTimer);
 
     try {
       const memorySummary = formatMemoryForPrompt(memoryVaultRef.current);
@@ -384,6 +519,14 @@ export default function App() {
 
       // Abort if user already sent a newer message while awaiting API
       if (token !== deliveryTokenRef.current) return;
+
+      clearStatusTimers();
+      markReadAndOnline();
+
+      // Attach optional emoji reaction to this latest user message
+      if (result?.reaction) {
+        updateMessageById(userMsgId, { reaction: result.reaction });
+      }
 
       const replyBubbles =
         Array.isArray(result?.messages) && result.messages.length > 0
@@ -413,6 +556,12 @@ export default function App() {
         }
       }
 
+      // Brief natural typing indicator before showing the first reply bubble
+      setIsTyping(true);
+      setActivityStatus('typing');
+      await sleep(getRandomBetween(450, 850));
+      if (token !== deliveryTokenRef.current) return;
+
       const delivered = await deliverBotBubbles(replyBubbles, token, {
         selectedPap,
         isNudge: false,
@@ -430,6 +579,8 @@ export default function App() {
       }
     } catch (error) {
       if (token !== deliveryTokenRef.current) return;
+      clearStatusTimers();
+      markReadAndOnline();
       const friendlyMessage =
         error?.message ||
         'Oops, ada kendala saat menghubungi Ahyeon. Coba lagi ya!';
@@ -444,6 +595,7 @@ export default function App() {
       };
       setMessages((prev) => [...prev, errorBubble]);
       setIsTyping(false);
+      scheduleOnlineCooldown();
     }
   };
 
@@ -467,6 +619,7 @@ export default function App() {
       <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#0b141a] md:h-[min(900px,95dvh)] md:max-w-4xl md:rounded-lg md:border md:border-[#222e35] md:shadow-2xl md:shadow-black/60">
         <Header
           isTyping={isTyping}
+          statusText={headerStatusText}
           onVideoCallClick={handleVideoCallClick}
           onCallClick={handleCallClick}
         />
@@ -480,10 +633,16 @@ export default function App() {
           </div>
         )}
 
-        <MessageList messages={messages} isTyping={isTyping} />
+        <MessageList
+          messages={messages}
+          isTyping={isTyping}
+          onReply={handleSelectReply}
+        />
         <ChatInput
           onSendMessage={handleSendMessage}
           onDummyFeatureClick={handleDummyFeatureClick}
+          replyingTo={replyingTo}
+          onCancelReply={() => setReplyingTo(null)}
           disabled={false}
         />
       </div>

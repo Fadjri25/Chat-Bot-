@@ -70,6 +70,39 @@ export function formatDateDividerLabel(dateKey, now = new Date()) {
   return `${d} ${monthLabel} ${y}`;
 }
 
+export function formatLastSeenLabel(timestampMs, now = new Date()) {
+  if (typeof timestampMs !== 'number' || Number.isNaN(timestampMs)) {
+    return 'online';
+  }
+  const date = new Date(timestampMs);
+  if (Number.isNaN(date.getTime())) {
+    return 'online';
+  }
+
+  const timeStr = date
+    .toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+    .replace(':', '.');
+
+  const dateKey = getDateKey(date);
+  const todayKey = getDateKey(now);
+
+  if (dateKey === todayKey) {
+    return `terakhir dilihat hari ini pukul ${timeStr}`;
+  }
+
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (dateKey === getDateKey(yesterday)) {
+    return `terakhir dilihat kemarin pukul ${timeStr}`;
+  }
+
+  const shortDate = formatDateDividerLabel(dateKey, now);
+  return `terakhir dilihat ${shortDate} pukul ${timeStr}`;
+}
+
 function getPartOfDay(hour) {
   if (hour >= 4 && hour < 11) return 'pagi';
   if (hour >= 11 && hour < 15) return 'siang';

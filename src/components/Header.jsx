@@ -3,11 +3,14 @@ import { ChevronLeft, Phone, Video, X } from 'lucide-react';
 
 export default function Header({
   isTyping,
+  statusText,
   onVideoCallClick,
   onCallClick,
 }) {
   const [imgError, setImgError] = useState(false);
   const [isAvatarOpen, setIsAvatarOpen] = useState(false);
+  const displayStatus = statusText || (isTyping ? 'mengetik...' : 'online');
+  const isTypingStatus = displayStatus === 'mengetik...';
 
   useEffect(() => {
     if (!isAvatarOpen) return;
@@ -61,11 +64,11 @@ export default function Header({
               Ahyeon
             </h1>
             <p
-              className={`truncate text-[11.5px] ${
-                isTyping ? 'text-[#00a884]' : 'text-[#aebac1]'
+              className={`truncate text-[11px] ${
+                isTypingStatus ? 'text-[#00a884]' : 'text-[#aebac1]'
               }`}
             >
-              {isTyping ? 'mengetik...' : 'online'}
+              {displayStatus}
             </p>
           </div>
         </div>
@@ -121,10 +124,11 @@ export default function Header({
           <div className="leading-tight">
             <h1 className="text-[15px] font-medium text-[#e9edef]">Ahyeon</h1>
             <p
-              className={`text-xs ${isTyping ? 'text-[#00a884]' : 'text-[#8696a0]'
-                }`}
+              className={`text-xs ${
+                isTypingStatus ? 'text-[#00a884]' : 'text-[#8696a0]'
+              }`}
             >
-              {isTyping ? 'mengetik...' : 'online'}
+              {displayStatus}
             </p>
           </div>
         </div>

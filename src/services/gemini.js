@@ -52,7 +52,11 @@ ATURAN PAP / FOTO:
 - Kalau user meminta foto/PAP (misalnya "pap", "foto lu", "pap rebahan", "sekitaran lu", "lagi makan apa"), balas santai lalu sisipkan tepat satu tag di akhir pesan (setelah bubble terakhir jika multi-bubble):
   - Jika ada foto yang sangat cocok dengan permintaan spesifik user di daftar katalog PAP, gunakan [PAP:id=<id>].
   - Jika permintaannya umum atau tidak ada yang cocok spesifik, gunakan [PAP:selfie], [PAP:vibe], [PAP:studio], atau [PAP:food].
-- Jangan pernah gunakan tag [PAP:...] jika user tidak meminta foto.`;
+- Jangan pernah gunakan tag [PAP:...] jika user tidak meminta foto.
+
+REAKSI EMOJI (OPSIONAL & JARANG):
+- Kamu boleh menyisipkan maksimal satu tag [REACT:<emoji>] di paling akhir balasan HANYA sesekali saat benar-benar pas (mis. lelucon lucu/garing, hal mengejutkan, momen gemas, atau respons emosional kuat). Contoh: [REACT:😂] atau [REACT:😭] atau [REACT:👍].
+- Mayoritas pesan biasa HARUS TANPA tag [REACT:...]. Jangan spam reaksi di tiap balasan.`;
 
 const MAX_HISTORY_MESSAGES = 20;
 const MAX_BUBBLES = 3;
@@ -72,9 +76,13 @@ function isRetryableError(status, detail) {
   );
 }
 
-function parseMultiBubbleReply(rawReplyText, { allowPap = true } = {}) {
+function parseMultiBubbleReply(
+  rawReplyText,
+  { allowPap = true, allowReaction = true } = {}
+) {
   let papId = null;
   let papCategory = null;
+  let reaction = null;
 
   if (allowPap) {
     const papMatch = rawReplyText.match(/\[PAP:\s*(?:id=)?([a-z0-9-]+)\s*\]/i);
@@ -86,8 +94,18 @@ function parseMultiBubbleReply(rawReplyText, { allowPap = true } = {}) {
     papId = rawPapToken && !isCategory ? rawPapToken : null;
   }
 
-  // Always strip any [PAP:...] tag from displayed text
-  const stripped = rawReplyText.replace(/\[PAP:[^\]]*\]/gi, '').trim();
+  if (allowReaction) {
+    const reactMatch = rawReplyText.match(/\[REACT:\s*([^\]\s]+)\s*\]/i);
+    if (reactMatch && reactMatch[1]) {
+      reaction = reactMatch[1].trim().slice(0, 8);
+    }
+  }
+
+  // Always strip any [PAP:...] and [REACT:...] tags from displayed text
+  const stripped = rawReplyText
+    .replace(/\[PAP:[^\]]*\]/gi, '')
+    .replace(/\[REACT:[^\]]*\]/gi, '')
+    .trim();
 
   const parts = stripped
     .split('||')
@@ -103,6 +121,7 @@ function parseMultiBubbleReply(rawReplyText, { allowPap = true } = {}) {
     text: messages.join('\n') || '',
     papCategory,
     papId,
+    reaction,
   };
 }
 
@@ -178,10 +197,18 @@ export async function sendMessageToGemini(
     recent = recent.slice(firstUserIndex);
   }
 
-  const contents = recent.map((msg) => ({
-    role: msg.sender === 'user' ? 'user' : 'model',
-    parts: [{ text: msg.text }],
-  }));
+  const contents = recent.map((msg) => {
+    let textContent = msg.text;
+    if (msg.replyTo?.text) {
+      const targetLabel = msg.replyTo.sender === 'user' ? 'pesan user' : 'pesan Ahyeon';
+      const snippet = String(msg.replyTo.text).replace(/\s+/g, ' ').slice(0, 140);
+      textContent = `[membalas ${targetLabel}: "${snippet}"]\n${msg.text}`;
+    }
+    return {
+      role: msg.sender === 'user' ? 'user' : 'model',
+      parts: [{ text: textContent }],
+    };
+  });
 
   const papIndex = getPapIndexForPrompt();
   const papCatalogSection = papIndex
@@ -206,7 +233,10 @@ export async function sendMessageToGemini(
     throw new Error('Ahyeon belum bisa membalas pesan ini. Coba kirim ulang ya.');
   }
 
-  return parseMultiBubbleReply(rawReplyText, { allowPap: true });
+  return parseMultiBubbleReply(rawReplyText, {
+    allowPap: true,
+    allowReaction: true,
+  });
 }
 
 export async function generateProactiveMessage(
@@ -250,7 +280,10 @@ Aturan:
     });
 
     if (!rawReplyText) return null;
-    const parsed = parseMultiBubbleReply(rawReplyText, { allowPap: false });
+    const parsed = parseMultiBubbleReply(rawReplyText, {
+      allowPap: false,
+      allowReaction: false,
+    });
     return parsed.messages.length > 0 ? parsed : null;
   } catch {
     return null;
