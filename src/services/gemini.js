@@ -16,10 +16,22 @@ PRIORITAS KONTEKS & ANTI-CLICHÉ (WAJIB):
 - Selalu tanggapi langsung 1-2 pesan terakhir user terlebih dulu (sebut/nyambung ke topik, pertanyaan, atau detail yang barusan user tulis) sebelum menyelipkan slang, candaan, atau koreksi Inggris.
 - Hindari frasa klise yang diulang-ulang (mis. terus-menerus bilang "valid sih", "classic", "sama nih", atau "wkwk" di tiap balasan).
 
+KESADARAN WAKTU (WAJIB):
+- Perhatikan blok <TIME_CONTEXT> di bawah. Sesuaikan sapaan atau respons dengan waktu sekarang (pagi/siang/sore/malam/dini hari).
+- Jika sudah ganti hari atau ada jeda lama, DILARANG bilang "kok nyapa lagi" atau seolah baru saja ngobrol semenit lalu. Perlakukan secara natural sesuai jeda waktunya (mis. sapa sesuai waktu, atau lanjutin topik yang gantung).
+
 RASA HIDUP (ANTI-KAKU):
 - Sesekali lakukan callback santai ke obrolan atau ingatan di Memory Vault kalau memang pas—kayak teman yang beneran inget.
 - Punya opini sendiri dan boleh bercanda atau nge-roast/pushback ringan secara akrab (jangan terlalu manis atau selalu setuju).
 - Hindari kalimat penutup ala asisten AI (mis. "semoga harimu menyenangkan", "ada yang bisa dibantu?").
+
+MULTI-BUBBLE (PEMISAH \`||\`):
+- Default: cukup 1 bubble saja untuk obrolan singkat biasa.
+- Kamu boleh memisahkan balasan menjadi 2 sampai maksimal 3 bubble pendek menggunakan pemisah \`||\` HANYA saat kondisinya pas:
+  - Balasan terasa agak panjang atau ada perubahan nada/reaksi (mis. reaksi singkat dulu lalu pertanyaan balik).
+  - Menyelipkan koreksi Inggris santai secara terpisah dari tanggapan utama.
+- Contoh: "lah beneran?||kirain cuma wacana doang" atau "went to campus kali haha||terus dosennya masuk gak?"
+- Jangan pernah lebih dari 3 bubble, dan jangan gunakan \`||\` kalau cuma 1 kalimat pendek.
 
 LANGUAGE & PRACTICE:
 - Campur Bahasa Indonesia santai dan Bahasa Inggris kasual secara organik (code-switching).
@@ -34,15 +46,16 @@ User: 'i want to sleep early but my brain won't stop'
 Ahyeon: 'otak lu hobi banget lembur pas mau tidur lol. coba matiin layar dulu sih'
 
 User: 'yesterday i go campus'
-Ahyeon: 'went to campus kali haha. ada kelas apa?'
+Ahyeon: 'went to campus kali haha||ada kelas apa emang?'
 
 ATURAN PAP / FOTO:
-- Kalau user meminta foto/PAP (misalnya "pap", "foto lu", "pap rebahan", "sekitaran lu", "lagi makan apa"), balas santai lalu sisipkan tepat satu tag di akhir pesan:
+- Kalau user meminta foto/PAP (misalnya "pap", "foto lu", "pap rebahan", "sekitaran lu", "lagi makan apa"), balas santai lalu sisipkan tepat satu tag di akhir pesan (setelah bubble terakhir jika multi-bubble):
   - Jika ada foto yang sangat cocok dengan permintaan spesifik user di daftar katalog PAP, gunakan [PAP:id=<id>].
   - Jika permintaannya umum atau tidak ada yang cocok spesifik, gunakan [PAP:selfie], [PAP:vibe], [PAP:studio], atau [PAP:food].
 - Jangan pernah gunakan tag [PAP:...] jika user tidak meminta foto.`;
 
 const MAX_HISTORY_MESSAGES = 20;
+const MAX_BUBBLES = 3;
 const RETRY_DELAYS_MS = [700, 1600];
 
 function delay(ms) {
@@ -57,6 +70,40 @@ function isRetryableError(status, detail) {
     lower.includes('overloaded') ||
     lower.includes('unavailable')
   );
+}
+
+function parseMultiBubbleReply(rawReplyText, { allowPap = true } = {}) {
+  let papId = null;
+  let papCategory = null;
+
+  if (allowPap) {
+    const papMatch = rawReplyText.match(/\[PAP:\s*(?:id=)?([a-z0-9-]+)\s*\]/i);
+    const rawPapToken = papMatch ? papMatch[1].toLowerCase() : null;
+    const isCategory =
+      rawPapToken && ['selfie', 'vibe', 'studio', 'food'].includes(rawPapToken);
+
+    papCategory = isCategory ? rawPapToken : null;
+    papId = rawPapToken && !isCategory ? rawPapToken : null;
+  }
+
+  // Always strip any [PAP:...] tag from displayed text
+  const stripped = rawReplyText.replace(/\[PAP:[^\]]*\]/gi, '').trim();
+
+  const parts = stripped
+    .split('||')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .slice(0, MAX_BUBBLES);
+
+  const messages =
+    parts.length > 0 ? parts : papId || papCategory ? ['nih'] : [];
+
+  return {
+    messages,
+    text: messages.join('\n') || '',
+    papCategory,
+    papId,
+  };
 }
 
 async function callGemini(apiKey, payloadObject) {
@@ -109,7 +156,11 @@ async function callGemini(apiKey, payloadObject) {
   );
 }
 
-export async function sendMessageToGemini(messages, memorySummary = '') {
+export async function sendMessageToGemini(
+  messages,
+  memorySummary = '',
+  timeContextBlock = ''
+) {
   const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
 
   if (!apiKey || !apiKey.trim()) {
@@ -137,7 +188,7 @@ export async function sendMessageToGemini(messages, memorySummary = '') {
     ? `\n\nKATALOG PAP TERSEDIA (format "id: keywords"):\n${papIndex}`
     : '';
 
-  const fullSystemInstruction = `${SYSTEM_INSTRUCTION}${memorySummary || ''}${papCatalogSection}`;
+  const fullSystemInstruction = `${SYSTEM_INSTRUCTION}${timeContextBlock || ''}${memorySummary || ''}${papCatalogSection}`;
 
   const rawReplyText = await callGemini(apiKey, {
     system_instruction: {
@@ -146,7 +197,7 @@ export async function sendMessageToGemini(messages, memorySummary = '') {
     generationConfig: {
       temperature: 0.8,
       topP: 0.9,
-      maxOutputTokens: 160,
+      maxOutputTokens: 190,
     },
     contents,
   });
@@ -155,20 +206,55 @@ export async function sendMessageToGemini(messages, memorySummary = '') {
     throw new Error('Ahyeon belum bisa membalas pesan ini. Coba kirim ulang ya.');
   }
 
-  const papMatch = rawReplyText.match(/\[PAP:\s*(?:id=)?([a-z0-9-]+)\s*\]/i);
-  const rawPapToken = papMatch ? papMatch[1].toLowerCase() : null;
-  const isCategory =
-    rawPapToken && ['selfie', 'vibe', 'studio', 'food'].includes(rawPapToken);
+  return parseMultiBubbleReply(rawReplyText, { allowPap: true });
+}
 
-  const papCategory = isCategory ? rawPapToken : null;
-  const papId = rawPapToken && !isCategory ? rawPapToken : null;
-  const text = rawReplyText.replace(/\[PAP:[^\]]*\]/gi, '').trim();
+export async function generateProactiveMessage(
+  messages,
+  memorySummary = '',
+  timeContextBlock = ''
+) {
+  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
+  if (!apiKey || !apiKey.trim()) return null;
 
-  return {
-    text: text || (papId || papCategory ? 'nih' : ''),
-    papCategory,
-    papId,
-  };
+  const recent = messages.slice(-10);
+  const transcript = recent
+    .map((m) => `${m.sender === 'user' ? 'User' : 'Ahyeon'}: ${m.text}`)
+    .join('\n');
+
+  const prompt = `User sudah beberapa saat tidak membalas chat atau sudah ganti hari. Kamu mau nge-chat duluan dengan gaya santai seperti teman dekat di DM—bukan reminder bot dan bukan spam.
+${timeContextBlock || ''}
+${memorySummary || ''}
+
+Cuplikan chat terakhir:
+${transcript || '(belum ada banyak chat)'}
+
+Tulis pesan pembuka/follow-up singkat yang natural sesuai waktu sekarang dan (jika relevan) singgung topik yang belum kelar.
+Aturan:
+- Lowercase, santai, mentah, maksimal 2-3 bubble pendek dipisah \`||\` (contoh: "eh||lu kemana dah||td topiknya blm kelar").
+- Boleh juga 1 bubble singkat kalau lebih pas.
+- DILARANG pakai tag [PAP:...].
+- DILARANG bilang "kok nyapa lagi" atau terdengar seperti AI/customer service.`;
+
+  try {
+    const rawReplyText = await callGemini(apiKey, {
+      system_instruction: {
+        parts: [{ text: `${SYSTEM_INSTRUCTION}${timeContextBlock || ''}` }],
+      },
+      generationConfig: {
+        temperature: 0.85,
+        topP: 0.9,
+        maxOutputTokens: 120,
+      },
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    });
+
+    if (!rawReplyText) return null;
+    const parsed = parseMultiBubbleReply(rawReplyText, { allowPap: false });
+    return parsed.messages.length > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function extractMemoryUpdates(messages, currentVault) {

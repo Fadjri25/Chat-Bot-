@@ -15,7 +15,7 @@ function renderFormattedText(text) {
   });
 }
 
-export default function MessageBubble({ message }) {
+export default function MessageBubble({ message, showTail = true }) {
   const isUser = message.sender === 'user';
   const [isImageOpen, setIsImageOpen] = useState(false);
   const [imgError, setImgError] = useState(false);
@@ -41,38 +41,39 @@ export default function MessageBubble({ message }) {
         <div
           className={`relative max-w-[82%] rounded-lg px-3.5 py-2 text-[14.2px] leading-relaxed text-[#e9edef] shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] md:max-w-[70%] ${
             isUser
-              ? 'rounded-tr-none bg-[#005c4b]'
-              : 'rounded-tl-none bg-[#202c33]'
+              ? `${showTail ? 'rounded-tr-none' : ''} bg-[#005c4b]`
+              : `${showTail ? 'rounded-tl-none' : ''} bg-[#202c33]`
           }`}
         >
-          {/* Small WhatsApp bubble tail */}
-          {isUser ? (
-            <svg
-              viewBox="0 0 8 13"
-              width="8"
-              height="13"
-              aria-hidden="true"
-              className="pointer-events-none absolute top-0 -right-2 text-[#005c4b]"
-            >
-              <path
-                fill="currentColor"
-                d="M5.188 1H0v11.193l6.467-8.625C7.526 2.156 6.958 1 5.188 1z"
-              />
-            </svg>
-          ) : (
-            <svg
-              viewBox="0 0 8 13"
-              width="8"
-              height="13"
-              aria-hidden="true"
-              className="pointer-events-none absolute top-0 -left-2 text-[#202c33]"
-            >
-              <path
-                fill="currentColor"
-                d="M1.533 3.568L8 12.193V1H2.812C1.042 1 .474 2.156 1.533 3.568z"
-              />
-            </svg>
-          )}
+          {/* Small WhatsApp bubble tail (only on first bubble of a burst) */}
+          {showTail &&
+            (isUser ? (
+              <svg
+                viewBox="0 0 8 13"
+                width="8"
+                height="13"
+                aria-hidden="true"
+                className="pointer-events-none absolute top-0 -right-2 text-[#005c4b]"
+              >
+                <path
+                  fill="currentColor"
+                  d="M5.188 1H0v11.193l6.467-8.625C7.526 2.156 6.958 1 5.188 1z"
+                />
+              </svg>
+            ) : (
+              <svg
+                viewBox="0 0 8 13"
+                width="8"
+                height="13"
+                aria-hidden="true"
+                className="pointer-events-none absolute top-0 -left-2 text-[#202c33]"
+              >
+                <path
+                  fill="currentColor"
+                  d="M1.533 3.568L8 12.193V1H2.812C1.042 1 .474 2.156 1.533 3.568z"
+                />
+              </svg>
+            ))}
 
           {showImage && (
             <button
@@ -116,7 +117,7 @@ export default function MessageBubble({ message }) {
           onClick={() => setIsImageOpen(false)}
           className="fixed inset-0 z-50 flex flex-col bg-[#0b141a]/95 backdrop-blur-sm"
         >
-          <div className="flex items-center justify-end bg-[#111b21]/80 px-4 py-3">
+          <div className="flex items-center justify-end bg-[#111b21]/80 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
             <button
               type="button"
               onClick={() => setIsImageOpen(false)}

@@ -5,6 +5,7 @@ import ChatInput from './components/ChatInput.jsx';
 
 import {
   extractMemoryUpdates,
+  generateProactiveMessage,
   sendMessageToGemini,
 } from './services/gemini.js';
 import {
@@ -13,6 +14,16 @@ import {
   mergeMemoryUpdates,
 } from './services/memoryStore.js';
 import {
+  formatTimeContextForPrompt,
+  getTemporalContext,
+  loadPresenceMeta,
+  recordBotInteraction,
+  recordUserInteraction,
+  requestNotificationPermissionSafe,
+  shouldTriggerProactiveNudge,
+  showProactiveNotificationSafe,
+} from './services/presenceStore.js';
+import {
   findBestPapByQuery,
   getPapById,
   getRandomPapByCategory,
@@ -20,6 +31,7 @@ import {
 
 const STORAGE_KEY = 'ahyeon_dm_chat_messages';
 const MEMORY_SYNC_INTERVAL_TURNS = 8;
+const PROACTIVE_CHECK_INTERVAL_MS = 10 * 60 * 1000;
 
 function formatTime(date = new Date()) {
   return date.toLocaleTimeString('id-ID', {
@@ -28,13 +40,24 @@ function formatTime(date = new Date()) {
   });
 }
 
+function getBubbleDelayMs(text) {
+  const length = String(text || '').length;
+  return Math.min(1600, Math.max(600, 480 + length * 15));
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function createInitialMessages() {
+  const now = new Date();
   return [
     {
-      id: `welcome-${Date.now()}`,
+      id: `welcome-${now.getTime()}`,
       sender: 'bot',
       text: 'Hai! Aku Ahyeon 👋 Ada yang mau kita obrolin hari ini?',
-      timestamp: formatTime(),
+      timestamp: formatTime(now),
+      createdAt: now.getTime(),
     },
   ];
 }
@@ -55,11 +78,38 @@ function loadMessages() {
 export default function App() {
   const [messages, setMessages] = useState(loadMessages);
   const [memoryVault, setMemoryVault] = useState(loadMemoryVault);
+  const [presenceMeta, setPresenceMeta] = useState(loadPresenceMeta);
   const [isSyncingMemory, setIsSyncingMemory] = useState(false);
   const [isTyping, setIsTyping] = useState(false);
   const [toast, setToast] = useState(null);
   const [viewportStyle, setViewportStyle] = useState({});
+
   const toastTimerRef = useRef(null);
+  const deliveryTokenRef = useRef(0);
+  const isNudgeInFlightRef = useRef(false);
+  const hasRequestedNotifRef = useRef(false);
+
+  // Refs for latest state inside timers / visibility listeners
+  const messagesRef = useRef(messages);
+  const memoryVaultRef = useRef(memoryVault);
+  const presenceMetaRef = useRef(presenceMeta);
+  const isTypingRef = useRef(isTyping);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  useEffect(() => {
+    memoryVaultRef.current = memoryVault;
+  }, [memoryVault]);
+
+  useEffect(() => {
+    presenceMetaRef.current = presenceMeta;
+  }, [presenceMeta]);
+
+  useEffect(() => {
+    isTypingRef.current = isTyping;
+  }, [isTyping]);
 
   useEffect(() => {
     const vv = window.visualViewport;
@@ -99,6 +149,7 @@ export default function App() {
 
   useEffect(() => {
     return () => {
+      deliveryTokenRef.current += 1;
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, []);
@@ -119,14 +170,17 @@ export default function App() {
 
     setIsSyncingMemory(true);
     try {
-      const updates = await extractMemoryUpdates(targetMessages, memoryVault);
+      const updates = await extractMemoryUpdates(
+        targetMessages,
+        memoryVaultRef.current
+      );
       if (updates) {
         const hasNewItems =
           updates.userFacts.length > 0 ||
           updates.sharedLore.length > 0 ||
           updates.openThreads.length > 0;
         if (hasNewItems) {
-          const nextVault = mergeMemoryUpdates(memoryVault, updates);
+          const nextVault = mergeMemoryUpdates(memoryVaultRef.current, updates);
           setMemoryVault(nextVault);
           if (!silent) showToast('Memori Ahyeon diperbarui');
         } else if (!silent) {
@@ -140,22 +194,204 @@ export default function App() {
     }
   };
 
-  const handleSendMessage = async (text) => {
-    const userMessage = {
-      id: `user-${Date.now()}`,
-      sender: 'user',
-      text,
-      timestamp: formatTime(),
+  const deliverBotBubbles = async (
+    bubbles,
+    token,
+    { selectedPap = null, isNudge = false } = {}
+  ) => {
+    const cleanBubbles = Array.isArray(bubbles)
+      ? bubbles.map((b) => String(b || '').trim()).filter(Boolean)
+      : [];
+
+    if (cleanBubbles.length === 0) {
+      if (token === deliveryTokenRef.current) setIsTyping(false);
+      return [];
+    }
+
+    const appended = [];
+
+    for (let i = 0; i < cleanBubbles.length; i++) {
+      if (token !== deliveryTokenRef.current) break;
+
+      if (i > 0) {
+        setIsTyping(true);
+        await sleep(getBubbleDelayMs(cleanBubbles[i]));
+        if (token !== deliveryTokenRef.current) break;
+      }
+
+      const now = new Date();
+      const isLast = i === cleanBubbles.length - 1;
+      const botMessage = {
+        id: `${isNudge ? 'nudge' : 'bot'}-${now.getTime()}-${i}`,
+        sender: 'bot',
+        text: cleanBubbles[i],
+        timestamp: formatTime(now),
+        createdAt: now.getTime(),
+        ...(isNudge ? { isNudge: true } : {}),
+        ...(isLast && selectedPap
+          ? { imageUrl: selectedPap.src, papId: selectedPap.id }
+          : {}),
+      };
+
+      appended.push(botMessage);
+      setMessages((prev) => [...prev, botMessage]);
+
+      const nextPresence = recordBotInteraction(
+        presenceMetaRef.current,
+        {
+          isNudge: isNudge && i === 0,
+          messageText: cleanBubbles[i],
+        },
+        now.getTime()
+      );
+      presenceMetaRef.current = nextPresence;
+      setPresenceMeta(nextPresence);
+
+      if (isLast) {
+        setIsTyping(false);
+      }
+    }
+
+    if (token === deliveryTokenRef.current) {
+      setIsTyping(false);
+    }
+
+    return appended;
+  };
+
+  const evaluateProactiveNudge = async () => {
+    if (isNudgeInFlightRef.current || isTypingRef.current) return;
+
+    const currentMessages = messagesRef.current;
+    const currentPresence = loadPresenceMeta();
+    const currentVault = memoryVaultRef.current;
+    const timeCtx = getTemporalContext(
+      currentPresence,
+      currentVault,
+      currentMessages
+    );
+
+    if (!shouldTriggerProactiveNudge(currentPresence, timeCtx, currentMessages)) {
+      return;
+    }
+
+    isNudgeInFlightRef.current = true;
+    const token = ++deliveryTokenRef.current;
+
+    try {
+      setIsTyping(true);
+      const memorySummary = formatMemoryForPrompt(currentVault);
+      const timeBlock = formatTimeContextForPrompt(timeCtx);
+      const result = await generateProactiveMessage(
+        currentMessages,
+        memorySummary,
+        timeBlock
+      );
+
+      if (token !== deliveryTokenRef.current || !result?.messages?.length) {
+        if (token === deliveryTokenRef.current) setIsTyping(false);
+        return;
+      }
+
+      const appended = await deliverBotBubbles(result.messages, token, {
+        isNudge: true,
+      });
+
+      if (appended.length > 0 && document.visibilityState === 'hidden') {
+        await showProactiveNotificationSafe('Ahyeon', result.messages.join(' '));
+      }
+    } finally {
+      isNudgeInFlightRef.current = false;
+      if (token === deliveryTokenRef.current) setIsTyping(false);
+    }
+  };
+
+  useEffect(() => {
+    // Cek nudge saat aplikasi pertama kali dibuka (jeda ringan agar UI siap)
+    const initialTimer = setTimeout(() => {
+      evaluateProactiveNudge();
+    }, 1500);
+
+    // Cek berkala selama sesi terbuka
+    const intervalId = setInterval(() => {
+      evaluateProactiveNudge();
+    }, PROACTIVE_CHECK_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        evaluateProactiveNudge();
+      }
     };
 
-    const updatedMessages = [...messages, userMessage];
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
+
+  const handleSendMessage = async (text) => {
+    // Cancel any ongoing multi-bubble delivery or proactive nudge safely
+    const token = ++deliveryTokenRef.current;
+    isNudgeInFlightRef.current = false;
+
+    // Request notification permission safely once on a user interaction
+    if (!hasRequestedNotifRef.current) {
+      hasRequestedNotifRef.current = true;
+      requestNotificationPermissionSafe().catch(() => {
+        // Ignore unsupported browsers
+      });
+    }
+
+    const now = new Date();
+    const userMessage = {
+      id: `user-${now.getTime()}`,
+      sender: 'user',
+      text,
+      timestamp: formatTime(now),
+      createdAt: now.getTime(),
+    };
+
+    const updatedMessages = [...messagesRef.current, userMessage];
     setMessages(updatedMessages);
     setIsTyping(true);
 
+    const nextPresence = recordUserInteraction(
+      presenceMetaRef.current,
+      text,
+      now.getTime()
+    );
+    presenceMetaRef.current = nextPresence;
+    setPresenceMeta(nextPresence);
+
     try {
-      const memorySummary = formatMemoryForPrompt(memoryVault);
-      const result = await sendMessageToGemini(updatedMessages, memorySummary);
-      const replyText = typeof result === 'string' ? result : result.text;
+      const memorySummary = formatMemoryForPrompt(memoryVaultRef.current);
+      const timeCtx = getTemporalContext(
+        nextPresence,
+        memoryVaultRef.current,
+        messagesRef.current,
+        now
+      );
+      const timeBlock = formatTimeContextForPrompt(timeCtx);
+
+      const result = await sendMessageToGemini(
+        updatedMessages,
+        memorySummary,
+        timeBlock
+      );
+
+      // Abort if user already sent a newer message while awaiting API
+      if (token !== deliveryTokenRef.current) return;
+
+      const replyBubbles =
+        Array.isArray(result?.messages) && result.messages.length > 0
+          ? result.messages
+          : [typeof result === 'string' ? result : result?.text || ''].filter(
+              Boolean
+            );
+
       const papCategory =
         typeof result === 'object' && result ? result.papCategory : null;
       const papId =
@@ -177,37 +413,36 @@ export default function App() {
         }
       }
 
-      const botMessage = {
-        id: `bot-${Date.now()}`,
-        sender: 'bot',
-        text: replyText,
-        timestamp: formatTime(),
-        ...(selectedPap
-          ? { imageUrl: selectedPap.src, papId: selectedPap.id }
-          : {}),
-      };
-      const nextMessages = [...updatedMessages, botMessage];
-      setMessages(nextMessages);
+      const delivered = await deliverBotBubbles(replyBubbles, token, {
+        selectedPap,
+        isNudge: false,
+      });
+
+      if (token !== deliveryTokenRef.current) return;
 
       // Auto-sync memori setiap 8 turn user
-      const userTurnCount = nextMessages.filter(
+      const finalMessages = [...updatedMessages, ...delivered];
+      const userTurnCount = finalMessages.filter(
         (msg) => msg.sender === 'user'
       ).length;
       if (userTurnCount > 0 && userTurnCount % MEMORY_SYNC_INTERVAL_TURNS === 0) {
-        syncMemory(nextMessages, { silent: true });
+        syncMemory(finalMessages, { silent: true });
       }
     } catch (error) {
+      if (token !== deliveryTokenRef.current) return;
       const friendlyMessage =
-        error?.message || 'Oops, ada kendala saat menghubungi Ahyeon. Coba lagi ya!';
+        error?.message ||
+        'Oops, ada kendala saat menghubungi Ahyeon. Coba lagi ya!';
       showToast(friendlyMessage);
+      const errNow = new Date();
       const errorBubble = {
-        id: `err-${Date.now()}`,
+        id: `err-${errNow.getTime()}`,
         sender: 'bot',
         text: `Maaf, koneksiku lagi bermasalah nih 😅 (${friendlyMessage})`,
-        timestamp: formatTime(),
+        timestamp: formatTime(errNow),
+        createdAt: errNow.getTime(),
       };
       setMessages((prev) => [...prev, errorBubble]);
-    } finally {
       setIsTyping(false);
     }
   };
