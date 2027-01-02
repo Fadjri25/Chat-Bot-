@@ -12,10 +12,12 @@ import {
 } from './services/gemini.js';
 import {
   formatMemoryForPrompt,
+  isTopicClosed,
   loadMemoryVault,
   mergeMemoryUpdates,
 } from './services/memoryStore.js';
 import {
+  clearOpenThread,
   formatLastSeenLabel,
   formatTimeContextForPrompt,
   getMoodForTime,
@@ -334,10 +336,22 @@ export default function App() {
         const hasNewItems =
           updates.userFacts.length > 0 ||
           updates.sharedLore.length > 0 ||
-          updates.openThreads.length > 0;
+          updates.openThreads.length > 0 ||
+          (updates.closedTopics?.length || 0) > 0;
         if (hasNewItems) {
           const nextVault = mergeMemoryUpdates(memoryVaultRef.current, updates);
           setMemoryVault(nextVault);
+          if (
+            presenceMetaRef.current?.lastOpenThread &&
+            isTopicClosed(
+              presenceMetaRef.current.lastOpenThread,
+              nextVault.closedTopics
+            )
+          ) {
+            const cleared = clearOpenThread(presenceMetaRef.current);
+            presenceMetaRef.current = cleared;
+            setPresenceMeta(cleared);
+          }
           if (!silent) showToast('Memori Ahyeon diperbarui');
         } else if (!silent) {
           showToast('Belum ada info baru untuk disimpan');

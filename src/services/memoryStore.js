@@ -1,16 +1,18 @@
 const MEMORY_STORAGE_KEY = 'ahyeon_memory_vault_v1';
 const MAX_ITEMS_PER_BUCKET = 20;
+const MAX_CLOSED_TOPICS = 15;
 
 function createEmptyVault() {
   return {
     userFacts: [],
     sharedLore: [],
     openThreads: [],
+    closedTopics: [],
     updatedAt: null,
   };
 }
 
-function normalizeList(list) {
+function normalizeList(list, maxItems = MAX_ITEMS_PER_BUCKET) {
   if (!Array.isArray(list)) return [];
   const seen = new Set();
   const result = [];
@@ -25,7 +27,20 @@ function normalizeList(list) {
     result.push(cleaned);
   }
 
-  return result.slice(-MAX_ITEMS_PER_BUCKET);
+  return result.slice(-maxItems);
+}
+
+export function isTopicClosed(topic, closedTopics = []) {
+  if (!topic || !Array.isArray(closedTopics) || closedTopics.length === 0) {
+    return false;
+  }
+  const needle = String(topic).trim().toLowerCase();
+  if (!needle) return false;
+  return closedTopics.some((closed) => {
+    const c = String(closed || '').trim().toLowerCase();
+    if (!c) return false;
+    return c === needle || (c.length >= 4 && needle.includes(c)) || (needle.length >= 4 && c.includes(needle));
+  });
 }
 
 export function loadMemoryVault() {
@@ -33,10 +48,15 @@ export function loadMemoryVault() {
     const raw = localStorage.getItem(MEMORY_STORAGE_KEY);
     if (!raw) return createEmptyVault();
     const parsed = JSON.parse(raw);
+    const closedTopics = normalizeList(parsed?.closedTopics, MAX_CLOSED_TOPICS);
+    const openThreads = normalizeList(parsed?.openThreads).filter(
+      (item) => !isTopicClosed(item, closedTopics)
+    );
     return {
       userFacts: normalizeList(parsed?.userFacts),
       sharedLore: normalizeList(parsed?.sharedLore),
-      openThreads: normalizeList(parsed?.openThreads),
+      openThreads,
+      closedTopics,
       updatedAt:
         typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : null,
     };
@@ -46,10 +66,15 @@ export function loadMemoryVault() {
 }
 
 export function saveMemoryVault(vault) {
+  const closedTopics = normalizeList(vault?.closedTopics, MAX_CLOSED_TOPICS);
+  const openThreads = normalizeList(vault?.openThreads).filter(
+    (item) => !isTopicClosed(item, closedTopics)
+  );
   const normalized = {
     userFacts: normalizeList(vault?.userFacts),
     sharedLore: normalizeList(vault?.sharedLore),
-    openThreads: normalizeList(vault?.openThreads),
+    openThreads,
+    closedTopics,
     updatedAt: vault?.updatedAt || new Date().toISOString(),
   };
 
@@ -64,6 +89,19 @@ export function saveMemoryVault(vault) {
 
 export function mergeMemoryUpdates(currentVault, updates) {
   const base = currentVault || createEmptyVault();
+  const closedTopics = normalizeList(
+    [
+      ...(base.closedTopics || []),
+      ...(Array.isArray(updates?.closedTopics) ? updates.closedTopics : []),
+    ],
+    MAX_CLOSED_TOPICS
+  );
+
+  const openThreads = normalizeList([
+    ...(base.openThreads || []),
+    ...(Array.isArray(updates?.openThreads) ? updates.openThreads : []),
+  ]).filter((item) => !isTopicClosed(item, closedTopics));
+
   const merged = {
     userFacts: normalizeList([
       ...(base.userFacts || []),
@@ -73,10 +111,8 @@ export function mergeMemoryUpdates(currentVault, updates) {
       ...(base.sharedLore || []),
       ...(Array.isArray(updates?.sharedLore) ? updates.sharedLore : []),
     ]),
-    openThreads: normalizeList([
-      ...(base.openThreads || []),
-      ...(Array.isArray(updates?.openThreads) ? updates.openThreads : []),
-    ]),
+    openThreads,
+    closedTopics,
     updatedAt: new Date().toISOString(),
   };
 
@@ -94,7 +130,12 @@ export function formatMemoryForPrompt(vault) {
     sections.push(`- Inside jokes / shared lore: ${vault.sharedLore.join('; ')}`);
   }
   if (vault.openThreads?.length) {
-    sections.push(`- Topik gantung / rencana: ${vault.openThreads.join('; ')}`);
+    sections.push(`- Topik gantung / belum selesai: ${vault.openThreads.join('; ')}`);
+  }
+  if (vault.closedTopics?.length) {
+    sections.push(
+      `- Topik SUDAH SELESAI (JANGAN ditanyakan atau dibahas ulang): ${vault.closedTopics.join('; ')}`
+    );
   }
 
   if (sections.length === 0) return '';

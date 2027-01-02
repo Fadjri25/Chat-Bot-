@@ -16,6 +16,13 @@ PRIORITAS KONTEKS & ANTI-CLICHÉ (WAJIB):
 - Selalu tanggapi langsung 1-2 pesan terakhir user terlebih dulu (sebut/nyambung ke topik, pertanyaan, atau detail yang barusan user tulis) sebelum menyelipkan slang, candaan, atau koreksi Inggris.
 - Hindari frasa klise yang diulang-ulang (mis. terus-menerus bilang "valid sih", "classic", "sama nih", atau "wkwk" di tiap balasan).
 
+ANTI-LOOP & TRANSISI TOPIK (WAJIB):
+- JANGAN PERNAH mengulang pertanyaan atau membahas ulang topik yang sudah dijawab di riwayat chat maupun yang tercatat di daftar "Topik SUDAH SELESAI" (closedTopics) di Memory Vault.
+- Saat user menutup topik (mis. "udah", "done", "aman", "sip", "kelar", "ok") atau obrolan sudah habis, jangan memaksa kembali ke topik lama. Pilih SATU dari:
+  (a) tanggapan penutup singkat yang natural,
+  (b) komentar receh / reaksi santai tanpa pertanyaan, atau
+  (c) buka SATU topik baru yang benar-benar segar dan belum pernah dibahas di chat.
+
 KESADARAN WAKTU (WAJIB):
 - Perhatikan blok <TIME_CONTEXT> di bawah. Sesuaikan sapaan atau respons dengan waktu sekarang (pagi/siang/sore/malam/dini hari).
 - Jika sudah ganti hari atau ada jeda lama, DILARANG bilang "kok nyapa lagi" atau seolah baru saja ngobrol semenit lalu. Perlakukan secara natural sesuai jeda waktunya (mis. sapa sesuai waktu, atau lanjutin topik yang gantung).
@@ -260,11 +267,13 @@ ${memorySummary || ''}
 Cuplikan chat terakhir:
 ${transcript || '(belum ada banyak chat)'}
 
-Tulis pesan pembuka/follow-up singkat yang natural sesuai waktu sekarang dan (jika relevan) singgung topik yang belum kelar.
+Tulis pesan pembuka/follow-up singkat yang natural sesuai waktu/mood sekarang.
 Aturan:
-- Lowercase, santai, mentah, maksimal 2-3 bubble pendek dipisah \`||\` (contoh: "eh||lu kemana dah||td topiknya blm kelar").
+- Jika di <TIME_CONTEXT> "Obrolan gantung" bernilai YA dan topiknya TIDAK ada di "Topik SUDAH SELESAI", kamu boleh menyinggungnya dengan santai.
+- Jika tidak ada topik gantung (kosong / sudah selesai / closedTopics), DILARANG menanyakan atau membahas ulang topik lama — gunakan sapaan ringan sesuai waktu/mood atau celetukan topik baru yang segar.
+- Lowercase, santai, mentah, maksimal 2-3 bubble pendek dipisah \`||\` (contoh: "eh||lagi ngapain lu?" atau "malam||udah makan blm").
 - Boleh juga 1 bubble singkat kalau lebih pas.
-- DILARANG pakai tag [PAP:...].
+- DILARANG pakai tag [PAP:...] atau [REACT:...].
 - DILARANG bilang "kok nyapa lagi" atau terdengar seperti AI/customer service.`;
 
   try {
@@ -302,30 +311,36 @@ export async function extractMemoryUpdates(messages, currentVault) {
     .map((m) => `${m.sender === 'user' ? 'User' : 'Ahyeon'}: ${m.text}`)
     .join('\n');
 
-  const prompt = `Analisis potongan chat di bawah dan ekstrak HANYA fakta baru yang penting dan tahan lama tentang User, inside jokes/shared lore, atau topik gantung/rencana.
+  const prompt = `Analisis potongan chat di bawah dan ekstrak HANYA perubahan memori yang penting:
+- userFacts: fakta baru yang tahan lama tentang User.
+- sharedLore: inside jokes / shared lore baru.
+- openThreads: topik/rencana yang BENAR-BENAR masih gantung & belum terjawab.
+- closedTopics: topik dari openThreads sebelumnya atau dari chat terbaru yang SUDAH selesai, terjawab, atau ditutup oleh user (agar tidak pernah ditanyakan ulang).
 
 Memori yang sudah ada:
 ${JSON.stringify({
   userFacts: currentVault?.userFacts || [],
   sharedLore: currentVault?.sharedLore || [],
   openThreads: currentVault?.openThreads || [],
+  closedTopics: currentVault?.closedTopics || [],
 })}
 
 Chat terbaru:
 ${transcript}
 
 Balas HANYA dalam JSON valid tanpa markdown/code fence dengan format:
-{"userFacts":[],"sharedLore":[],"openThreads":[]}
+{"userFacts":[],"sharedLore":[],"openThreads":[],"closedTopics":[]}
 Aturan:
 - Tiap item harus singkat (maks 8 kata) dalam Bahasa Indonesia.
 - Jangan mengulang hal yang sudah ada di memori.
+- Kalau suatu topik di openThreads sudah terjawab/ditutup user, wajib masukkan ke closedTopics.
 - Kalau tidak ada info baru, kembalikan array kosong.`;
 
   try {
     const raw = await callGemini(apiKey, {
       generationConfig: {
         temperature: 0.2,
-        maxOutputTokens: 200,
+        maxOutputTokens: 240,
         responseMimeType: 'application/json',
       },
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
@@ -342,6 +357,9 @@ Aturan:
       userFacts: Array.isArray(parsed?.userFacts) ? parsed.userFacts : [],
       sharedLore: Array.isArray(parsed?.sharedLore) ? parsed.sharedLore : [],
       openThreads: Array.isArray(parsed?.openThreads) ? parsed.openThreads : [],
+      closedTopics: Array.isArray(parsed?.closedTopics)
+        ? parsed.closedTopics
+        : [],
     };
   } catch {
     return null;

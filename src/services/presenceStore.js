@@ -1,3 +1,5 @@
+import { isTopicClosed } from './memoryStore.js';
+
 const PRESENCE_STORAGE_KEY = 'ahyeon_presence_meta_v1';
 const MAX_NUDGES_PER_DAY = 2;
 const MIN_NUDGE_IDLE_HOURS = 2.5;
@@ -232,11 +234,99 @@ export function savePresenceMeta(meta) {
   return normalized;
 }
 
+function isClosingMessage(text) {
+  const normalized = String(text || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[!.,?~]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return false;
+
+  const exactClosers = [
+    'udah',
+    'udeh',
+    'udahh',
+    'done',
+    'aman',
+    'sip',
+    'siap',
+    'ok',
+    'oke',
+    'okay',
+    'kelar',
+    'beres',
+    'lanjut nanti',
+    'nanti aja',
+    'gitu aja',
+    'gapapa',
+    'gpp',
+    'makasih',
+    'thanks',
+    'thx',
+    'iya udah',
+    'udah kelar',
+    'udah beres',
+    'aman kok',
+    'sip deh',
+    'oke deh',
+    'gaada',
+    'gak ada',
+    'nggak ada',
+    'belum ada',
+  ];
+  if (exactClosers.includes(normalized)) return true;
+
+  const wordCount = normalized.split(' ').length;
+  if (wordCount <= 5) {
+    return /\b(udah|done|aman|sip|kelar|beres|lanjut nanti)\b/.test(normalized);
+  }
+  return false;
+}
+
+function hasTopicOverlap(prevText, nextText) {
+  const tokenize = (s) =>
+    new Set(
+      String(s || '')
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 4)
+    );
+  const a = tokenize(prevText);
+  const b = tokenize(nextText);
+  if (a.size === 0 || b.size === 0) return false;
+  for (const word of b) {
+    if (a.has(word)) return true;
+  }
+  return false;
+}
+
+export function clearOpenThread(meta) {
+  const base = meta || loadPresenceMeta();
+  return savePresenceMeta({
+    ...base,
+    lastOpenThread: null,
+  });
+}
+
 export function recordUserInteraction(meta, messageText = '', nowMs = Date.now()) {
   const base = meta || loadPresenceMeta();
-  const nextOpenThread = isLikelyUnfinishedMessage(messageText)
-    ? String(messageText).trim().slice(0, 120)
-    : base.lastOpenThread;
+  const trimmed = String(messageText || '').trim();
+  const wordCount = trimmed ? trimmed.split(/\s+/).length : 0;
+
+  let nextOpenThread = base.lastOpenThread;
+  if (isClosingMessage(trimmed)) {
+    nextOpenThread = null;
+  } else if (isLikelyUnfinishedMessage(trimmed)) {
+    nextOpenThread = trimmed.slice(0, 120);
+  } else if (
+    base.lastOpenThread &&
+    wordCount >= 3 &&
+    !hasTopicOverlap(base.lastOpenThread, trimmed)
+  ) {
+    // User sudah berpindah topik — bersihkan thread lama agar tidak diulang
+    nextOpenThread = null;
+  }
 
   return savePresenceMeta({
     ...base,
@@ -306,21 +396,40 @@ export function getTemporalContext(
     : null;
   const isNewDay = Boolean(lastInteractionKey && lastInteractionKey !== todayKey);
 
-  const openThreads = Array.isArray(memoryVault?.openThreads)
-    ? memoryVault.openThreads.filter(Boolean)
+  const closedTopics = Array.isArray(memoryVault?.closedTopics)
+    ? memoryVault.closedTopics.filter(Boolean)
     : [];
+  const openThreads = Array.isArray(memoryVault?.openThreads)
+    ? memoryVault.openThreads.filter(
+        (t) => Boolean(t) && !isTopicClosed(t, closedTopics)
+      )
+    : [];
+  const safeMetaThread =
+    meta.lastOpenThread && !isTopicClosed(meta.lastOpenThread, closedTopics)
+      ? meta.lastOpenThread
+      : '';
+
   const lastMsg = messages?.length ? messages[messages.length - 1] : null;
-  const unfinishedFromChat = Boolean(
-    lastMsg && isLikelyUnfinishedMessage(lastMsg.text)
+  const lastMsgIsClosing = Boolean(
+    lastMsg?.sender === 'user' && isClosingMessage(lastMsg.text)
   );
-  const hasUnfinishedThread = Boolean(
-    openThreads.length > 0 || meta.lastOpenThread || unfinishedFromChat
+  const unfinishedFromChat = Boolean(
+    !lastMsgIsClosing &&
+      lastMsg &&
+      isLikelyUnfinishedMessage(lastMsg.text) &&
+      !isTopicClosed(lastMsg.text, closedTopics)
   );
 
-  const activeThreadHint =
-    openThreads[openThreads.length - 1] ||
-    meta.lastOpenThread ||
-    (unfinishedFromChat ? String(lastMsg.text).slice(0, 120) : '');
+  const hasUnfinishedThread = Boolean(
+    !lastMsgIsClosing &&
+      (openThreads.length > 0 || safeMetaThread || unfinishedFromChat)
+  );
+
+  const activeThreadHint = lastMsgIsClosing
+    ? ''
+    : openThreads[openThreads.length - 1] ||
+      safeMetaThread ||
+      (unfinishedFromChat ? String(lastMsg.text).slice(0, 120) : '');
 
   return {
     nowMs,
